@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = 30
 
     CORS_ORIGINS: Union[List[str], str] = [
+        "https://teakeesestate-1.onrender.com",
+        "https://crm.testate.in",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:5173",
@@ -42,17 +44,41 @@ class Settings(BaseSettings):
 
     @field_validator("CORS_ORIGINS", mode="before")
     def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
+        raw_list: List[str] = []
         if isinstance(v, str):
-            if v.startswith("[") and v.endswith("]"):
+            v_str = v.strip()
+            if v_str.startswith("[") and v_str.endswith("]"):
                 import json
                 try:
-                    return json.loads(v)
+                    parsed = json.loads(v_str)
+                    if isinstance(parsed, list):
+                        raw_list = [str(item) for item in parsed]
                 except Exception:
-                    pass
-            return [i.strip() for i in v.split(",") if i.strip()]
-        elif isinstance(v, list):
-            return v
-        return ["*"]
+                    import ast
+                    try:
+                        parsed = ast.literal_eval(v_str)
+                        if isinstance(parsed, (list, tuple, set)):
+                            raw_list = [str(item) for item in parsed]
+                    except Exception:
+                        pass
+            if not raw_list:
+                raw_list = [i.strip() for i in v_str.split(",") if i.strip()]
+        elif isinstance(v, (list, tuple, set)):
+            raw_list = [str(item) for item in v]
+        else:
+            raw_list = ["*"]
+
+        # Clean and normalize each origin (strip quotes, whitespace, trailing slashes)
+        cleaned: List[str] = []
+        for origin in raw_list:
+            clean = origin.strip().strip("'\"").strip()
+            # If origin is a full URL, strip trailing slash (browsers send Origin without trailing slash)
+            if clean and clean != "*":
+                clean = clean.rstrip("/")
+            if clean and clean not in cleaned:
+                cleaned.append(clean)
+
+        return cleaned or ["*"]
 
     @property
     def is_production(self) -> bool:
