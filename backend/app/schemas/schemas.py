@@ -200,7 +200,7 @@ class PropertyBase(BaseModel):
     is_demo_data: bool = False
 
 class PropertyCreate(PropertyBase):
-    seller_id: str
+    seller_id: Optional[str] = None
     images: Optional[List[PropertyImageCreate]] = []
     documents: Optional[List[PropertyDocumentCreate]] = []
 

@@ -3,31 +3,32 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { InfinityPreloader } from './components/common/InfinityPreloader';
 import { Sidebar } from './components/common/Sidebar';
 import { TopNav } from './components/common/TopNav';
 import { ToastStack } from './components/common/UIPrimitives';
 import { CRMProvider, useCRM } from './context/CRMContext';
-import { AddSellerPropertyPage } from './pages/AddSellerPropertyPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { DealsPage } from './pages/DealsPage';
-import { FollowUpsPage } from './pages/FollowUpsPage';
-import { InvestmentsPage } from './pages/InvestmentsPage';
-import { LeadProfilePage } from './pages/LeadProfilePage';
-import { LeadsPage } from './pages/LeadsPage';
-import { LoginPage } from './pages/LoginPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { PropertiesPage } from './pages/PropertiesPage';
-import { PropertyProfilePage } from './pages/PropertyProfilePage';
-import { PublicPropertySubmissionPage } from './pages/PublicPropertySubmissionPage';
-import { AdminSubmissionsPage } from './pages/AdminSubmissionsPage';
-import { RentalsPage } from './pages/RentalsPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { RunningPropertiesPage } from './pages/RunningPropertiesPage';
-import { SellerProfilePage } from './pages/SellerProfilePage';
-import { SellersPage } from './pages/SellersPage';
-import { SettingsPage } from './pages/SettingsPage';
+
+const AddSellerPropertyPage = lazy(() => import('./pages/AddSellerPropertyPage').then(m => ({ default: m.AddSellerPropertyPage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
+const DealsPage = lazy(() => import('./pages/DealsPage').then(m => ({ default: m.DealsPage })));
+const FollowUpsPage = lazy(() => import('./pages/FollowUpsPage').then(m => ({ default: m.FollowUpsPage })));
+const InvestmentsPage = lazy(() => import('./pages/InvestmentsPage').then(m => ({ default: m.InvestmentsPage })));
+const LeadProfilePage = lazy(() => import('./pages/LeadProfilePage').then(m => ({ default: m.LeadProfilePage })));
+const LeadsPage = lazy(() => import('./pages/LeadsPage').then(m => ({ default: m.LeadsPage })));
+const LoginPage = lazy(() => import('./pages/LoginPage').then(m => ({ default: m.LoginPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then(m => ({ default: m.ProfilePage })));
+const PropertiesPage = lazy(() => import('./pages/PropertiesPage').then(m => ({ default: m.PropertiesPage })));
+const PropertyProfilePage = lazy(() => import('./pages/PropertyProfilePage').then(m => ({ default: m.PropertyProfilePage })));
+const PublicPropertySubmissionPage = lazy(() => import('./pages/PublicPropertySubmissionPage').then(m => ({ default: m.PublicPropertySubmissionPage })));
+const AdminSubmissionsPage = lazy(() => import('./pages/AdminSubmissionsPage').then(m => ({ default: m.AdminSubmissionsPage })));
+const RentalsPage = lazy(() => import('./pages/RentalsPage').then(m => ({ default: m.RentalsPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then(m => ({ default: m.ReportsPage })));
+const RunningPropertiesPage = lazy(() => import('./pages/RunningPropertiesPage').then(m => ({ default: m.RunningPropertiesPage })));
+const SellerProfilePage = lazy(() => import('./pages/SellerProfilePage').then(m => ({ default: m.SellerProfilePage })));
+const SellersPage = lazy(() => import('./pages/SellersPage').then(m => ({ default: m.SellersPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 
 const CRMWorkspace: React.FC = () => {
   const { route, isLoading, isAuthenticated } = useCRM();
@@ -39,7 +40,9 @@ const CRMWorkspace: React.FC = () => {
       return (
         <div className="min-h-screen bg-[#F1F0E8] text-[#20251F] py-8 px-4">
           <InfinityPreloader visible={isLoading} />
-          <PublicPropertySubmissionPage />
+          <Suspense fallback={<InfinityPreloader visible={true} />}>
+            <PublicPropertySubmissionPage />
+          </Suspense>
           <ToastStack />
         </div>
       );
@@ -47,7 +50,9 @@ const CRMWorkspace: React.FC = () => {
     return (
       <div className="min-h-screen bg-[#F1F0E8] text-[#20251F]">
         <InfinityPreloader visible={isLoading} />
-        <LoginPage />
+        <Suspense fallback={<InfinityPreloader visible={true} />}>
+          <LoginPage />
+        </Suspense>
         <ToastStack />
       </div>
     );
@@ -107,7 +112,9 @@ const CRMWorkspace: React.FC = () => {
       <TopNav onOpenMobileSidebar={() => setMobileSidebarOpen(true)} />
       <div className="lg:pl-64">
         <main className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-22 pb-14">
-          {renderPage()}
+          <Suspense fallback={<InfinityPreloader visible={true} />}>
+            {renderPage()}
+          </Suspense>
         </main>
       </div>
       <ToastStack />

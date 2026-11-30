@@ -369,6 +369,8 @@ export const crmService = {
         location_accuracy?: string;
         areaValue: number;
         areaUnit: Property['areaUnit'];
+        bedrooms?: number;
+        bathrooms?: number;
         roadConnectivity: string;
         distanceToHighway?: string;
         nearbyLandmarks?: string;
@@ -499,6 +501,8 @@ export const crmService = {
       areaValue: payload.property.areaValue,
       areaUnit: payload.property.areaUnit,
       areaDisplay,
+      bedrooms: payload.property.bedrooms,
+      bathrooms: payload.property.bathrooms,
       roadConnectivity: payload.property.roadConnectivity.trim(),
       distanceToHighway: payload.property.distanceToHighway?.trim() || '',
       nearbyLandmarks: payload.property.nearbyLandmarks?.trim() || '',

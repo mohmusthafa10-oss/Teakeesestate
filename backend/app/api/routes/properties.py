@@ -64,6 +64,8 @@ def add_property(
     current_user: User = Depends(require_permission("properties.create")),
     db: Session = Depends(get_db),
 ):
+    if not data.seller_id:
+        raise HTTPException(status_code=400, detail="seller_id is required")
     prop = create_property(db, data, current_user.id)
     prop.days_listed = calculate_days_listed(prop.listed_date, prop.created_at)
     return prop

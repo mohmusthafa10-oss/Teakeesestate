@@ -39,19 +39,58 @@ def test_cors_preflight_disallowed_origin():
 
 def test_cors_health_check_works():
     client = TestClient(app)
-    response = client.get("/api/health")
+    response = client.get(
+        "/api/health",
+        headers={"Origin": "https://teakeesestate-1.onrender.com"}
+    )
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+    assert response.headers.get("access-control-allow-origin") == "https://teakeesestate-1.onrender.com"
+    assert response.headers.get("access-control-allow-credentials") == "true"
 
 
 def test_cors_admin_submissions_requires_auth():
     client = TestClient(app)
-    # GET request without authorization token must be 401 Unauthorized
+    # GET request without authorization token must be 401 Unauthorized with CORS headers
     response = client.get(
         "/api/admin/property-submissions/",
         headers={"Origin": "https://teakeesestate-1.onrender.com"}
     )
     assert response.status_code == 401
+    assert response.headers.get("access-control-allow-origin") == "https://teakeesestate-1.onrender.com"
+    assert response.headers.get("access-control-allow-credentials") == "true"
+
+
+def test_cors_unhandled_500_allowed_origin():
+    """Ensure unhandled 500 server errors mirror allowed origin and credentials."""
+    # Register temporary test crash route
+    @app.get("/api/test-cors-crash-endpoint")
+    def crash_route():
+        raise RuntimeError("Simulated production database error")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get(
+        "/api/test-cors-crash-endpoint",
+        headers={"Origin": "https://teakeesestate-1.onrender.com"}
+    )
+    assert response.status_code == 500
+    assert response.headers.get("access-control-allow-origin") == "https://teakeesestate-1.onrender.com"
+    assert response.headers.get("access-control-allow-credentials") == "true"
+    assert response.headers.get("vary") == "Origin"
+    assert response.json()["detail"] == "An internal server error occurred."
+
+
+def test_cors_unhandled_500_disallowed_origin():
+    """Ensure unhandled 500 server errors do NOT reflect arbitrary or untrusted origins."""
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get(
+        "/api/test-cors-crash-endpoint",
+        headers={"Origin": "https://malicious-untrusted-origin.com"}
+    )
+    assert response.status_code == 500
+    assert "access-control-allow-origin" not in response.headers
+    assert response.headers.get("access-control-allow-credentials") is None
+    assert response.json()["detail"] == "An internal server error occurred."
 
 
 def test_cors_parser_edge_cases():

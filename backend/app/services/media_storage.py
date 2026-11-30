@@ -105,7 +105,10 @@ class MediaStorageService:
             
             with Image.open(io.BytesIO(image_bytes)) as img:
                 # Create a fresh copy of pixel data without metadata
-                data = list(img.getdata())
+                if hasattr(img, "get_flattened_data"):
+                    data = img.get_flattened_data()
+                else:
+                    data = list(img.getdata())
                 clean_img = Image.new(img.mode, img.size)
                 clean_img.putdata(data)
 

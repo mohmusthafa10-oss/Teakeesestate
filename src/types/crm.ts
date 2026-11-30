@@ -168,6 +168,8 @@ export interface Property {
   nextFollowUpDate: string;
   listedDate: string;
   addedDate: string;
+  bedrooms?: number;
+  bathrooms?: number;
   latitude?: number | null;
   longitude?: number | null;
   location_accuracy?: string;

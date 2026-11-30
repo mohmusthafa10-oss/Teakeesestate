@@ -1,5 +1,8 @@
 import os
 import sys
+import logging
+
+logger = logging.getLogger("teakees.tests")
 
 # Ensure test environment uses SQLite test database before loading application settings
 os.environ["DATABASE_URL"] = "sqlite:///./test_crm.db"
@@ -125,21 +128,21 @@ def setup_test_db():
     finally:
         db.close()
 
-    yield
-
-    Base.metadata.drop_all(bind=test_engine)
-    if os.path.exists("./test_crm.db"):
+    try:
+        yield
+    finally:
         try:
-            os.remove("./test_crm.db")
-        except Exception:
-            pass
-
-    Base.metadata.drop_all(bind=test_engine)
-    if os.path.exists("./test_crm.db"):
-        try:
-            os.remove("./test_crm.db")
-        except Exception:
-            pass
+            Base.metadata.drop_all(bind=test_engine)
+        except Exception as exc:
+            logger.warning(f"Error dropping test database tables: {exc}")
+        finally:
+            test_engine.dispose()
+            db_path = "./test_crm.db"
+            if os.path.exists(db_path):
+                try:
+                    os.remove(db_path)
+                except OSError as exc:
+                    logger.warning(f"Failed to remove SQLite test database file '{db_path}': {exc}")
 
 @pytest.fixture
 def db_session() -> Generator:

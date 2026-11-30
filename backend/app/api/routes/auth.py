@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
@@ -133,7 +133,7 @@ def logout():
 
 from fastapi import BackgroundTasks
 import secrets, hashlib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from app.models.models import PasswordResetToken
 from app.schemas.schemas import ForgotPasswordRequest, ResetPasswordRequest
 from app.services.email_service import send_password_reset
@@ -155,7 +155,7 @@ async def request_password_reset(
 
         raw_token = secrets.token_hex(32)
         token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
-        expires_at = datetime.utcnow() + timedelta(minutes=15)
+        expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
         db.add(
             PasswordResetToken(
                 user_id=user.id,
@@ -178,7 +178,7 @@ def reset_password(
         db.query(PasswordResetToken)
         .filter(
             PasswordResetToken.token_hash == token_hash,
-            PasswordResetToken.expires_at > datetime.utcnow(),
+            PasswordResetToken.expires_at > datetime.now(timezone.utc),
             PasswordResetToken.used.is_(False),
         )
         .first()

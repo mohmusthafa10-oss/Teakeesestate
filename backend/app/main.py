@@ -171,9 +171,23 @@ def health_check():
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    import traceback
-    # In production don't expose internal db traceback, but log cleanly
+    logger.error("Unhandled server exception on %s %s: %s", request.method, request.url.path, exc, exc_info=True)
+    headers = {}
+    origin = request.headers.get("origin")
+    if origin:
+        if allow_all:
+            headers["Access-Control-Allow-Origin"] = "*"
+        elif origin in cors_origins:
+            headers["Access-Control-Allow-Origin"] = origin
+            headers["Access-Control-Allow-Credentials"] = "true"
+            headers["Vary"] = "Origin"
+
+    content = {"detail": "An internal server error occurred."}
+    if not settings.is_production:
+        content["type"] = type(exc).__name__
+
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"detail": "An internal server error occurred.", "type": type(exc).__name__},
+        content=content,
+        headers=headers,
     )

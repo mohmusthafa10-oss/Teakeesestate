@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, FilePlus2, ImagePlus, Plus, Trash2, Upload } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, FilePlus2, ImagePlus, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { useCRM } from '../context/CRMContext';
 import { apiClient } from '../services/apiClient';
 import {
@@ -48,7 +48,7 @@ const SAMPLE_LOCAL_GALLERY = [
 ];
 
 export const AddSellerPropertyPage: React.FC = () => {
-  const { db, currentUser, route, navigate, updateDb, withLoader, notify } = useCRM();
+  const { db, currentUser, route, navigate, updateDb, withLoader, notify, refreshDb } = useCRM();
 
   const nextPropertyCode = useMemo(
     () => nextTakCode(db.properties.map((p) => p.code)),
@@ -62,6 +62,9 @@ export const AddSellerPropertyPage: React.FC = () => {
   const [existingSellerId, setExistingSellerId] = useState(
     route.preselectedSellerId || db.sellers[0]?.id || ''
   );
+  const [sellerSearch, setSellerSearch] = useState('');
+  const [isLoadingSellers, setIsLoadingSellers] = useState(false);
+  const [sellerLoadError, setSellerLoadError] = useState<string | null>(null);
 
   // Section A — Seller Details
   const [sellerName, setSellerName] = useState('');
@@ -70,6 +73,54 @@ export const AddSellerPropertyPage: React.FC = () => {
   const [sellerAddress, setSellerAddress] = useState('');
   const [relationshipWithProperty, setRelationshipWithProperty] =
     useState<SellerRelationship>('Owner');
+
+  // Load latest sellers from server
+  const loadSellers = useCallback(async () => {
+    setIsLoadingSellers(true);
+    setSellerLoadError(null);
+    try {
+      const res = await apiClient.getSellers({ page_size: 100 });
+      if (res && res.items) {
+        updateDb((prev) => ({
+          ...prev,
+          sellers: res.items.map((s: any) => ({
+            ...s,
+            assignedAgentId: s.assigned_agent_id || s.assignedAgentId || '',
+            relationshipWithProperty: s.relationship_with_property || s.relationshipWithProperty || 'Owner',
+            lastContactAt: s.last_contacted_date || s.lastContactAt || s.created_at,
+          })),
+        }));
+      }
+    } catch (err: any) {
+      setSellerLoadError(err?.message || 'Failed to load sellers from server');
+    } finally {
+      setIsLoadingSellers(false);
+    }
+  }, [updateDb]);
+
+  useEffect(() => {
+    loadSellers();
+  }, [loadSellers]);
+
+  const availableSellers = useMemo(() => {
+    return db.sellers || [];
+  }, [db.sellers]);
+
+  const filteredSellers = useMemo(() => {
+    if (!sellerSearch.trim()) return availableSellers;
+    const q = sellerSearch.toLowerCase().trim();
+    return availableSellers.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        (s.code && s.code.toLowerCase().includes(q)) ||
+        (s.phone && s.phone.includes(q)) ||
+        (s.address && s.address.toLowerCase().includes(q))
+    );
+  }, [availableSellers, sellerSearch]);
+
+  const selectedSeller = useMemo(() => {
+    return availableSellers.find((s) => s.id === existingSellerId);
+  }, [availableSellers, existingSellerId]);
 
   // Section B — Property Details (Type & Category separate)
   const [title, setTitle] = useState('');
@@ -93,6 +144,8 @@ export const AddSellerPropertyPage: React.FC = () => {
   // Required Specs & Pricing
   const [areaValue, setAreaValue] = useState('');
   const [areaUnit, setAreaUnit] = useState<AreaUnit>('Cents');
+  const [bedrooms, setBedrooms] = useState('');
+  const [bathrooms, setBathrooms] = useState('');
   const [roadConnectivity, setRoadConnectivity] = useState('');
   const [expectedPrice, setExpectedPrice] = useState('');
   const [marketPrice, setMarketPrice] = useState('');
@@ -235,6 +288,8 @@ export const AddSellerPropertyPage: React.FC = () => {
               google_maps_url: googleMapsUrl.trim() || undefined,
               area_value: Number(areaValue),
               area_unit: areaUnit,
+              bedrooms: bedrooms ? Number(bedrooms) : undefined,
+              bathrooms: bathrooms ? Number(bathrooms) : undefined,
               seller_id: sellerMode === 'existing-seller' ? existingSellerId : '',
               expected_price: Number(expectedPrice),
               market_price: marketPrice ? Number(marketPrice) : undefined,
@@ -274,6 +329,7 @@ export const AddSellerPropertyPage: React.FC = () => {
 
           const apiRes = await apiClient.registerSellerAndProperty(payload);
           createdPropertyId = apiRes.property.id;
+          await refreshDb();
         } catch (apiErr: any) {
           setErrorMsg(apiErr.message || 'Failed to register property with backend database.');
           return;
@@ -308,6 +364,8 @@ export const AddSellerPropertyPage: React.FC = () => {
             location_accuracy: locationAccuracy,
             areaValue: Number(areaValue),
             areaUnit,
+            bedrooms: bedrooms ? Number(bedrooms) : undefined,
+            bathrooms: bathrooms ? Number(bathrooms) : undefined,
             roadConnectivity,
             distanceToHighway,
             nearbyLandmarks,
@@ -422,49 +480,143 @@ export const AddSellerPropertyPage: React.FC = () => {
           </div>
 
           {sellerMode === 'existing-seller' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-[#20251F] mb-1.5">
-                  Select Existing Seller *
-                </label>
-                <select
-                  value={existingSellerId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setExistingSellerId(id);
-                    const found = db.sellers.find((s) => s.id === id);
-                    if (found?.relationshipWithProperty) {
-                      setRelationshipWithProperty(found.relationshipWithProperty);
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-medium text-[#20251F]">
+                      Select Existing Seller *
+                    </label>
+                    {availableSellers.length > 0 && (
+                      <span className="text-[11px] text-[#77796F]">
+                        {filteredSellers.length} of {availableSellers.length} available
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Search filter for fast lookups */}
+                  {availableSellers.length > 3 && (
+                    <div className="relative mb-2">
+                      <input
+                        type="text"
+                        placeholder="Search seller by name, phone or code..."
+                        value={sellerSearch}
+                        onChange={(e) => setSellerSearch(e.target.value)}
+                        className="w-full h-8 pl-7 pr-7 text-xs bg-[#FFFFFF] border border-[#E5E4DA] rounded-lg focus:outline-none focus:border-[#064E3B]"
+                      />
+                      <Search className="w-3.5 h-3.5 absolute left-2 top-2.5 text-[#77796F]" />
+                      {sellerSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setSellerSearch('')}
+                          className="absolute right-2 top-1.5 text-xs text-[#77796F] hover:text-[#20251F]"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Loading / Error / Empty / Select states */}
+                  {isLoadingSellers ? (
+                    <div className="w-full h-10 px-3 flex items-center text-xs text-[#77796F] bg-[#F1F0E8] border border-[#E5E4DA] rounded-lg">
+                      <span className="inline-block w-3 h-3 border-2 border-[#064E3B] border-t-transparent rounded-full animate-spin mr-2" />
+                      Loading sellers from database...
+                    </div>
+                  ) : sellerLoadError ? (
+                    <div className="w-full p-2.5 text-xs text-[#DC2626] bg-[#FEF2F2] border border-[#FCA5A5] rounded-lg flex items-center justify-between">
+                      <span>{sellerLoadError}</span>
+                      <button
+                        type="button"
+                        onClick={loadSellers}
+                        className="underline font-semibold ml-2 text-[#991B1B]"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : availableSellers.length === 0 ? (
+                    <div className="w-full p-3 text-xs text-[#77796F] bg-[#F9F9F6] border border-dashed border-[#E5E4DA] rounded-lg text-center space-y-1.5">
+                      <p className="font-medium text-[#20251F]">No sellers found in database</p>
+                      <button
+                        type="button"
+                        onClick={() => setSellerMode('new-seller')}
+                        className="text-[#064E3B] font-semibold hover:underline"
+                      >
+                        + Switch to "Register New Seller"
+                      </button>
+                    </div>
+                  ) : filteredSellers.length === 0 ? (
+                    <div className="w-full p-2.5 text-xs text-[#77796F] bg-[#F9F9F6] border border-[#E5E4DA] rounded-lg text-center">
+                      No sellers match "{sellerSearch}".{' '}
+                      <button
+                        type="button"
+                        onClick={() => setSellerSearch('')}
+                        className="text-[#064E3B] underline font-medium"
+                      >
+                        Clear search
+                      </button>
+                    </div>
+                  ) : (
+                    <select
+                      value={existingSellerId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setExistingSellerId(id);
+                        const found = availableSellers.find((s) => s.id === id);
+                        if (found?.relationshipWithProperty) {
+                          setRelationshipWithProperty(found.relationshipWithProperty);
+                        }
+                      }}
+                      className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E5E4DA] rounded-lg focus:outline-none focus:border-[#064E3B]"
+                    >
+                      <option value="">-- Choose seller ({filteredSellers.length}) --</option>
+                      {filteredSellers.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code}) — {s.phone}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#20251F] mb-1.5">
+                    Relationship with Property *
+                  </label>
+                  <select
+                    value={relationshipWithProperty}
+                    onChange={(e) =>
+                      setRelationshipWithProperty(e.target.value as SellerRelationship)
                     }
-                  }}
-                  className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E5E4DA] rounded-lg focus:outline-none focus:border-[#064E3B]"
-                >
-                  <option value="">Choose seller...</option>
-                  {db.sellers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.code}) — {s.phone}
-                    </option>
-                  ))}
-                </select>
+                    className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E5E4DA] rounded-lg focus:outline-none focus:border-[#064E3B]"
+                  >
+                    {SELLER_RELATIONSHIPS.map((rel) => (
+                      <option key={rel} value={rel}>
+                        {rel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-[#20251F] mb-1.5">
-                  Relationship with Property *
-                </label>
-                <select
-                  value={relationshipWithProperty}
-                  onChange={(e) =>
-                    setRelationshipWithProperty(e.target.value as SellerRelationship)
-                  }
-                  className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E5E4DA] rounded-lg focus:outline-none focus:border-[#064E3B]"
-                >
-                  {SELLER_RELATIONSHIPS.map((rel) => (
-                    <option key={rel} value={rel}>
-                      {rel}
-                    </option>
-                  ))}
-                </select>
-              </div>
+
+              {/* Selected Seller Confirmation Card */}
+              {selectedSeller && (
+                <div className="p-3 bg-[#F9FBF9] border border-[#A8B9A2]/40 rounded-xl text-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#064E3B]">
+                      Selected Seller: {selectedSeller.name} ({selectedSeller.code})
+                    </span>
+                    <span className="text-[11px] text-[#77796F]">
+                      ID: {selectedSeller.id.slice(0, 12)}...
+                    </span>
+                  </div>
+                  <div className="text-[#52534C] flex flex-wrap gap-x-4">
+                    <span>Phone: <strong>{selectedSeller.phone}</strong></span>
+                    {selectedSeller.whatsapp && <span>WhatsApp: {selectedSeller.whatsapp}</span>}
+                    {selectedSeller.address && <span>Address: {selectedSeller.address}</span>}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -733,6 +885,36 @@ export const AddSellerPropertyPage: React.FC = () => {
                 onChange={(e) => setRoadConnectivity(e.target.value)}
                 placeholder="e.g. 12ft Tarred Panchayath Road"
                 className="w-full h-10 px-3 text-sm bg-[#FFFFFF] border border-[#E5E4DA] rounded-lg focus:outline-none focus:border-[#064E3B]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#20251F] mb-1.5">
+                Bedrooms (Optional)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="50"
+                value={bedrooms}
+                onChange={(e) => setBedrooms(e.target.value)}
+                placeholder="e.g. 3"
+                className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-[#FFFFFF] border border-[#E5E4DA] rounded-lg focus:outline-none focus:border-[#064E3B]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#20251F] mb-1.5">
+                Bathrooms (Optional)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="50"
+                value={bathrooms}
+                onChange={(e) => setBathrooms(e.target.value)}
+                placeholder="e.g. 2"
+                className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-[#FFFFFF] border border-[#E5E4DA] rounded-lg focus:outline-none focus:border-[#064E3B]"
               />
             </div>
 
