@@ -34,8 +34,12 @@ const KEYWORD_LIST = [
   'town',
 ];
 
-function extractTokens(text: string): string[] {
-  return text
+function safeStr(val?: string | null): string {
+  return (val ?? '').toString();
+}
+
+function extractTokens(text?: string | null): string[] {
+  return safeStr(text)
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length >= 3);
@@ -60,11 +64,11 @@ export function evaluateMatch(lead: Lead, property: Property, currency = '₹'):
   }
 
   // 2. Location matching (structured locality, panchayath, district + location string)
-  const prefLoc = lead.preferredLocation.toLowerCase().trim();
-  const propLoc = `${property.location} ${property.locality || ''} ${property.panchayath || ''} ${property.district || ''}`
+  const prefLoc = safeStr(lead.preferredLocation).toLowerCase().trim();
+  const propLoc = `${safeStr(property.location)} ${safeStr(property.locality)} ${safeStr(property.panchayath)} ${safeStr(property.district)}`
     .toLowerCase()
     .trim();
-  const propDesc = `${property.description} ${property.roadConnectivity || ''} ${property.nearbyLandmarks || ''}`.toLowerCase();
+  const propDesc = `${safeStr(property.description)} ${safeStr(property.roadConnectivity)} ${safeStr(property.nearbyLandmarks)}`.toLowerCase();
   if (prefLoc) {
     const locParts = prefLoc.split(/[\s,/]+/).filter((p) => p.length > 2);
     const matchedLoc = locParts.find(
@@ -93,21 +97,23 @@ export function evaluateMatch(lead: Lead, property: Property, currency = '₹'):
   }
 
   // 4. Area / size clue matching from requirement description
-  const reqLower = lead.requirementDescription.toLowerCase();
+  const reqLower = safeStr(lead.requirementDescription).toLowerCase();
+  const propAreaUnit = safeStr(property.areaUnit).toLowerCase().replace('.', '');
   const areaNums = reqLower.match(/\b\d+\s*(cent|cents|acre|acres|sq\.?ft|sqft)\b/gi);
-  if (areaNums && areaNums.length > 0) {
+  if (areaNums && areaNums.length > 0 && propAreaUnit) {
     const unitMatched = areaNums.some((phrase) =>
-      phrase.toLowerCase().includes(property.areaUnit.toLowerCase().replace('.', ''))
+      phrase.toLowerCase().includes(propAreaUnit)
     );
     if (unitMatched) {
       score += 8;
-      reasons.push(`Area size (${property.areaDisplay}) aligns with unit preference`);
+      reasons.push(`Area size (${property.areaDisplay || property.areaValue || ''}) aligns with unit preference`);
     }
   }
 
   // 5. Requirement keyword matches
+  const propTitleLower = safeStr(property.title).toLowerCase();
   const matchedKeywords = KEYWORD_LIST.filter(
-    (kw) => reqLower.includes(kw) && (propDesc.includes(kw) || property.title.toLowerCase().includes(kw))
+    (kw) => reqLower.includes(kw) && (propDesc.includes(kw) || propTitleLower.includes(kw))
   );
 
   if (matchedKeywords.length > 0) {
@@ -116,7 +122,7 @@ export function evaluateMatch(lead: Lead, property: Property, currency = '₹'):
   } else {
     // Fallback token overlap
     const reqTokens = new Set(extractTokens(lead.requirementDescription));
-    const propTokens = extractTokens(`${property.title} ${property.description}`);
+    const propTokens = extractTokens(`${safeStr(property.title)} ${safeStr(property.description)}`);
     const common = propTokens.filter(
       (t) =>
         reqTokens.has(t) &&
@@ -147,7 +153,7 @@ export function findMatchingPropertiesForLead(
   properties: Property[],
   currency = '₹'
 ): MatchEvaluation[] {
-  return properties
+  return (properties || [])
     .filter((p) => p.status !== 'Sold' && p.status !== 'Inactive')
     .map((p) => evaluateMatch(lead, p, currency))
     .sort((a, b) => b.score - a.score);
@@ -158,7 +164,7 @@ export function findMatchingLeadsForProperty(
   leads: Lead[],
   currency = '₹'
 ): MatchEvaluation[] {
-  return leads
+  return (leads || [])
     .filter((l) => l.status !== 'Converted' && l.status !== 'Lost')
     .map((l) => evaluateMatch(l, property, currency))
     .sort((a, b) => b.score - a.score);

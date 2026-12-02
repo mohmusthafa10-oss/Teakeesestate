@@ -39,13 +39,7 @@ def run_seed():
     db = SessionLocal()
 
     try:
-        # Check if users already seeded
-        existing_user = db.query(User).filter(User.email == "admin@testate.in").first()
-        if existing_user:
-            print("Database already contains seed data. Skipping seed.")
-            return
-
-        print("Seeding Users...")
+        print("Seeding Users (preserving existing)...")
         admin_pwd = os.getenv("SEED_ADMIN_PASSWORD")
         agent_pwd = os.getenv("SEED_AGENT_PASSWORD")
         if not admin_pwd or not agent_pwd:
@@ -98,8 +92,15 @@ def run_seed():
                 active=True,
             ),
         ]
-        db.add_all(users)
+        for u in users:
+            if not db.query(User).filter((User.id == u.id) | (User.email == u.email)).first():
+                db.add(u)
         db.flush()
+
+        if db.query(Seller).first() or db.query(Property).first():
+            print("Business seed data already exists. Skipping business seed.")
+            db.commit()
+            return
 
         print("Seeding Sequence Counters...")
         counters = [
@@ -111,7 +112,13 @@ def run_seed():
             SequenceCounter(prefix="INV", current_value=1003),
             SequenceCounter(prefix="RNT", current_value=1003),
         ]
-        db.add_all(counters)
+        for sc in counters:
+            existing_sc = db.query(SequenceCounter).filter(SequenceCounter.prefix == sc.prefix).first()
+            if existing_sc:
+                if existing_sc.current_value < sc.current_value:
+                    existing_sc.current_value = sc.current_value
+            else:
+                db.add(sc)
         db.flush()
 
         print("Seeding Sellers...")
