@@ -387,48 +387,59 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   }, [authUser, db.users, db.settings.currentUserId]);
 
+  const currentUserId = currentUser?.id;
   const isAdmin = currentUser?.role === 'Admin';
   const isTelecaller = currentUser?.role === 'Telecaller';
 
   // Access control scoping: Admins and Telecallers see all properties & sellers
   const visibleProperties = useMemo(
     () =>
-      isAdmin || isTelecaller
+      !currentUserId
+        ? []
+        : isAdmin || isTelecaller
         ? db.properties
-        : db.properties.filter((p) => p.assignedAgentId === currentUser.id),
-    [db.properties, isAdmin, isTelecaller, currentUser.id]
+        : db.properties.filter((p) => p.assignedAgentId === currentUserId),
+    [db.properties, isAdmin, isTelecaller, currentUserId]
   );
 
   const visibleSellers = useMemo(
     () =>
-      isAdmin || isTelecaller
+      !currentUserId
+        ? []
+        : isAdmin || isTelecaller
         ? db.sellers
-        : db.sellers.filter((s) => s.assignedAgentId === currentUser.id),
-    [db.sellers, isAdmin, isTelecaller, currentUser.id]
+        : db.sellers.filter((s) => s.assignedAgentId === currentUserId),
+    [db.sellers, isAdmin, isTelecaller, currentUserId]
   );
 
   const visibleLeads = useMemo(
     () =>
-      isAdmin
+      !currentUserId
+        ? []
+        : isAdmin
         ? db.leads
-        : db.leads.filter((l) => l.assignedAgentId === currentUser.id),
-    [db.leads, isAdmin, currentUser.id]
+        : db.leads.filter((l) => l.assignedAgentId === currentUserId),
+    [db.leads, isAdmin, currentUserId]
   );
 
   const visibleFollowUps = useMemo(
     () =>
-      isAdmin
+      !currentUserId
+        ? []
+        : isAdmin
         ? db.followUps
-        : db.followUps.filter((f) => f.assignedAgentId === currentUser.id),
-    [db.followUps, isAdmin, currentUser.id]
+        : db.followUps.filter((f) => f.assignedAgentId === currentUserId),
+    [db.followUps, isAdmin, currentUserId]
   );
 
   const visibleDeals = useMemo(
     () =>
-      isAdmin
+      !currentUserId
+        ? []
+        : isAdmin
         ? db.deals
-        : db.deals.filter((d) => d.assignedAgentId === currentUser.id),
-    [db.deals, isAdmin, currentUser.id]
+        : db.deals.filter((d) => d.assignedAgentId === currentUserId),
+    [db.deals, isAdmin, currentUserId]
   );
 
   const value: CRMContextValue = {
