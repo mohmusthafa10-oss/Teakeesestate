@@ -85,8 +85,9 @@ class MediaStorageService:
     magic-byte verification, EXIF metadata stripping, and durable storage.
     """
 
-    def __init__(self, storage_backend: Optional[StorageBackend] = None) -> None:
-        self.base_path = Path(getattr(settings, "PUBLIC_UPLOAD_DIR", settings.UPLOAD_DIR)).resolve()
+    def __init__(self, storage_backend: Optional[StorageBackend] = None, base_dir: Optional[str] = None) -> None:
+        target_dir = base_dir or getattr(settings, "PRIVATE_UPLOAD_DIR", settings.UPLOAD_DIR)
+        self.base_path = Path(target_dir).resolve()
         self.base_path.mkdir(parents=True, exist_ok=True)
         self.backend = storage_backend or LocalStorageBackend()
 

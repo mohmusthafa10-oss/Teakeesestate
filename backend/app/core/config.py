@@ -102,6 +102,12 @@ class Settings(BaseSettings):
         elif not self.SECRET_KEY and env in ("development", "testing"):
             # Safe predictable key for development / testing when env var omitted
             self.SECRET_KEY = "dev-secret-key-for-local-development-testing-purposes-min32chars"
+
+        if self.UPLOAD_DIR and self.UPLOAD_DIR != "./uploads":
+            if self.PUBLIC_UPLOAD_DIR == "./uploads/public":
+                self.PUBLIC_UPLOAD_DIR = os.path.join(self.UPLOAD_DIR, "public")
+            if self.PRIVATE_UPLOAD_DIR == "./uploads/private":
+                self.PRIVATE_UPLOAD_DIR = os.path.join(self.UPLOAD_DIR, "private")
         return self
 
     model_config = SettingsConfigDict(

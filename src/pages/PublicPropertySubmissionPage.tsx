@@ -139,14 +139,53 @@ export const PublicPropertySubmissionPage: React.FC = () => {
     }
   };
 
+  const MAX_FILES = 10;
+  const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+  const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
+  const ALLOWED_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif'];
+  const ALLOWED_VIDEO_EXTS = ['.mp4', '.mov', '.webm'];
+
+  const validateAndAddFiles = (incoming: File[]) => {
+    setError(null);
+    const accepted: File[] = [];
+    const errors: string[] = [];
+
+    for (const file of incoming) {
+      if (files.length + accepted.length >= MAX_FILES) {
+        errors.push(`Maximum ${MAX_FILES} media files allowed in total.`);
+        break;
+      }
+      const ext = '.' + (file.name.split('.').pop() || '').toLowerCase();
+      const isImage = file.type.startsWith('image/') || ALLOWED_IMAGE_EXTS.includes(ext);
+      const isVideo = file.type.startsWith('video/') || ALLOWED_VIDEO_EXTS.includes(ext);
+
+      if (!isImage && !isVideo) {
+        errors.push(`"${file.name}" has an unsupported file type.`);
+        continue;
+      }
+      if (isImage && file.size > MAX_IMAGE_BYTES) {
+        errors.push(`"${file.name}" exceeds the 5 MiB image size limit.`);
+        continue;
+      }
+      if (isVideo && file.size > MAX_VIDEO_BYTES) {
+        errors.push(`"${file.name}" exceeds the 15 MiB video size limit.`);
+        continue;
+      }
+      accepted.push(file);
+    }
+
+    if (errors.length > 0) {
+      setError(errors.join(' '));
+    }
+    if (accepted.length > 0) {
+      setFiles((prev) => [...prev, ...accepted]);
+    }
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
-      const newFiles = Array.from(e.target.files);
-      if (files.length + newFiles.length > 10) {
-        setError('Maximum 10 media files allowed in total.');
-        return;
-      }
-      setFiles((prev) => [...prev, ...newFiles]);
+      validateAndAddFiles(Array.from(e.target.files));
+      e.target.value = '';
     }
   };
 

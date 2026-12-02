@@ -6,6 +6,8 @@ import datetime
 
 BACKUP_DIR = os.getenv("BACKUP_DIR", "./backups")
 UPLOAD_DIR = os.getenv("UPLOAD_DIR", "./uploads")
+PUBLIC_UPLOAD_DIR = os.getenv("PUBLIC_UPLOAD_DIR", os.path.join(UPLOAD_DIR, "public") if UPLOAD_DIR != "./uploads" else "./uploads/public")
+PRIVATE_UPLOAD_DIR = os.getenv("PRIVATE_UPLOAD_DIR", os.path.join(UPLOAD_DIR, "private") if UPLOAD_DIR != "./uploads" else "./uploads/private")
 RETENTION_DAYS = int(os.getenv("BACKUP_RETENTION_DAYS", "14"))
 
 def perform_backup():
@@ -52,11 +54,19 @@ def perform_backup():
             src.close()
             print(f"SQLite database backed up to: {db_backup_path} ({os.path.getsize(db_backup_path)} bytes)")
 
-    # 2. Uploaded files archive (images and documents)
+    # 2. Uploaded files archive (both public and private media directories)
     uploads_archive_path = os.path.join(BACKUP_DIR, f"teakees_uploads_{timestamp}.tar.gz")
-    if os.path.exists(UPLOAD_DIR) and os.listdir(UPLOAD_DIR):
+    dirs_to_archive = []
+    for d, label in ((PUBLIC_UPLOAD_DIR, "public"), (PRIVATE_UPLOAD_DIR, "private")):
+        if os.path.exists(d) and os.listdir(d):
+            dirs_to_archive.append((d, label))
+    if not dirs_to_archive and os.path.exists(UPLOAD_DIR) and os.listdir(UPLOAD_DIR):
+        dirs_to_archive.append((UPLOAD_DIR, os.path.basename(os.path.abspath(UPLOAD_DIR))))
+
+    if dirs_to_archive:
         with tarfile.open(uploads_archive_path, "w:gz") as tar:
-            tar.add(UPLOAD_DIR, arcname=os.path.basename(UPLOAD_DIR))
+            for d, label in dirs_to_archive:
+                tar.add(d, arcname=label)
         print(f"Uploads archived to: {uploads_archive_path} ({os.path.getsize(uploads_archive_path)} bytes)")
     else:
         print("Uploads directory empty or non-existent; archive skipped.")

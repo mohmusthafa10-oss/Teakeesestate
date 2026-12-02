@@ -249,11 +249,13 @@ async def serve_upload_file(
     if not SAFE_FILENAME_PATTERN.match(filename) or ".." in filename or "/" in filename or "\\" in filename:
         raise HTTPException(status_code=400, detail="Invalid filename format")
 
-    public_dir, _ = ensure_upload_dirs()
+    public_dir, private_dir = ensure_upload_dirs()
     canonical_public_dir = os.path.realpath(public_dir)
+    canonical_private_dir = os.path.realpath(private_dir)
 
     target_path = os.path.join(public_dir, filename)
     canonical_target_path = os.path.realpath(target_path)
+    in_private_dir = False
 
     if not (canonical_target_path == canonical_public_dir or canonical_target_path.startswith(canonical_public_dir + os.sep)):
         raise HTTPException(status_code=400, detail="Access denied: Invalid file path")
@@ -262,7 +264,17 @@ async def serve_upload_file(
         raise HTTPException(status_code=400, detail="Access denied: Symlinks not permitted")
 
     if not os.path.exists(canonical_target_path):
-        raise HTTPException(status_code=404, detail="File not found")
+        # Fallback to private_dir for submission media stored in PRIVATE_UPLOAD_DIR
+        priv_target = os.path.join(private_dir, filename)
+        canonical_priv_target = os.path.realpath(priv_target)
+        if not (canonical_priv_target == canonical_private_dir or canonical_priv_target.startswith(canonical_private_dir + os.sep)):
+            raise HTTPException(status_code=400, detail="Access denied: Invalid file path")
+        if os.path.islink(priv_target):
+            raise HTTPException(status_code=400, detail="Access denied: Symlinks not permitted")
+        if not os.path.exists(canonical_priv_target):
+            raise HTTPException(status_code=404, detail="File not found")
+        canonical_target_path = canonical_priv_target
+        in_private_dir = True
 
     # 1. Check if associated with a Property via PropertyImage
     img = db.query(PropertyImage).filter(
@@ -354,6 +366,10 @@ async def serve_upload_file(
         )
 
     # 3. Unattached file in public upload dir: require authenticated user
+    # Never serve unattached files from private_dir via this endpoint
+    if in_private_dir:
+        raise HTTPException(status_code=404, detail="File not found")
+
     if not current_user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

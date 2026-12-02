@@ -37,12 +37,8 @@ services:
         sync: false          # Set manually in Render dashboard — Render PostgreSQL internal URL
       - key: CORS_ORIGINS
         sync: false          # Set to your Render frontend URL e.g. ["https://my-app.onrender.com"]
-      - key: UPLOAD_DIR
-        value: "/var/data/uploads"
-    disk:
-      name: uploads-disk
-      mountPath: /var/data/uploads
-      sizeGB: 1
+    # NOTE: Render Free tier uses ephemeral filesystem storage.
+    # Uploaded media in ./uploads will NOT persist across instance restarts or replacements.
 
   # --- Frontend: React 19 + Vite (Static Site) ---
   - type: static
