@@ -319,6 +319,28 @@ export function statusToRunningCategory(
 }
 
 export const crmService = {
+  createEmptyDatabase(): CRMDatabase {
+    const template = createSeedDatabase();
+    return {
+      ...template,
+      sellers: [],
+      properties: [],
+      leads: [],
+      followUps: [],
+      deals: [],
+      investments: [],
+      investors: [],
+      rentalBookings: [],
+      tenants: [],
+      users: [],
+      activityLogs: [],
+      propertyMatches: [],
+      siteVisits: [],
+      sellerAdvances: [],
+      expenses: [],
+    };
+  },
+
   getDatabase(): CRMDatabase {
     return loadDatabase();
   },

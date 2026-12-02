@@ -34,6 +34,8 @@ def create_user_if_missing(db, user_id: str, name: str, email: str, phone: str, 
 
 
 def seed():
+    if settings.is_production:
+        raise RuntimeError("CRITICAL SECURITY ERROR: Development seeding is strictly forbidden in production.")
     db = SessionLocal()
     try:
         # Admin

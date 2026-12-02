@@ -80,7 +80,7 @@ function parseHashToRoute(): RouteState {
 }
 
 export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [db, setDb] = useState<CRMDatabase>(() => crmService.getDatabase());
+  const [db, setDb] = useState<CRMDatabase>(() => crmService.createEmptyDatabase());
   const [route, setRoute] = useState<RouteState>(() => parseHashToRoute());
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -203,7 +203,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshDb = useCallback(async () => {
     try {
-      const [propsRes, sellersRes, leadsRes, followUpsRes, dealsRes, rentalsRes, settingsRes, usersRes] = await Promise.allSettled([
+      const results = await Promise.allSettled([
         apiClient.getProperties({ page_size: 100 }),
         apiClient.getSellers({ page_size: 100 }),
         apiClient.getLeads({ page_size: 100 }),
@@ -213,6 +213,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         apiClient.getSettings(),
         apiClient.getUsers(),
       ]);
+      const [propsRes, sellersRes, leadsRes, followUpsRes, dealsRes, rentalsRes, settingsRes, usersRes] = results;
+
+      if (results.some((r) => r.status === 'rejected')) {
+        notify('Failed to load some CRM data from the server. Please refresh or check your connection.', 'error');
+      }
 
       setDb((prev) => {
         const next = { ...prev };
