@@ -31,7 +31,7 @@ const SellersPage = lazy(() => import('./pages/SellersPage').then(m => ({ defaul
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 
 const CRMWorkspace: React.FC = () => {
-  const { route, isLoading, isAuthenticated } = useCRM();
+  const { route, isLoading, isAuthenticated, currentUser } = useCRM();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   // If unauthenticated, display Public Property Submission or pure Login view
@@ -53,6 +53,16 @@ const CRMWorkspace: React.FC = () => {
         <Suspense fallback={<InfinityPreloader visible={true} />}>
           <LoginPage />
         </Suspense>
+        <ToastStack />
+      </div>
+    );
+  }
+
+  // Wait for authenticated user profile to resolve before mounting workspace
+  if (!currentUser) {
+    return (
+      <div className="min-h-screen bg-[#F1F0E8] text-[#20251F]">
+        <InfinityPreloader visible={true} />
         <ToastStack />
       </div>
     );
