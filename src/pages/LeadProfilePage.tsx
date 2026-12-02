@@ -164,17 +164,8 @@ export const LeadProfilePage: React.FC = () => {
                 const newStatus = e.target.value as LeadStatus;
                 try {
                   await apiClient.updateLead(lead.id, { status: newStatus });
-                  updateDb(
-                    (prev) =>
-                      crmService.upsertLead(prev, {
-                        id: lead.id,
-                        name: lead.name,
-                        phone: lead.phone,
-                        status: newStatus,
-                      }),
-                    `Lead moved to ${newStatus}`
-                  );
                   await refreshDb();
+                  notify(`Lead moved to ${newStatus}`, 'success');
                 } catch (err: any) {
                   notify(err.message || 'Failed to update lead status', 'error');
                 }
@@ -229,17 +220,8 @@ export const LeadProfilePage: React.FC = () => {
                 onClick={async () => {
                   try {
                     await apiClient.updateLead(lead.id, { status: stage });
-                    updateDb(
-                      (prev) =>
-                        crmService.upsertLead(prev, {
-                          id: lead.id,
-                          name: lead.name,
-                          phone: lead.phone,
-                          status: stage,
-                        }),
-                      `Pipeline stage set to ${stage}`
-                    );
                     await refreshDb();
+                    notify(`Pipeline stage set to ${stage}`, 'success');
                   } catch (err: any) {
                     notify(err.message || 'Failed to update stage', 'error');
                   }
@@ -783,20 +765,8 @@ export const LeadProfilePage: React.FC = () => {
                 status: 'Scheduled',
                 feedback: '',
               });
-              updateDb(
-                (prev) =>
-                  crmService.addSiteVisit(prev, {
-                    propertyId: visitPropId,
-                    leadId: lead.id,
-                    agentId: lead.assignedAgentId,
-                    scheduledDate: visitDate,
-                    scheduledTime: visitTime,
-                    status: 'Scheduled',
-                    feedback: '',
-                  }),
-                'Site visit scheduled'
-              );
               await refreshDb();
+              notify('Site visit scheduled', 'success');
               setVisitModalOpen(false);
             } catch (err: any) {
               notify(err.message || 'Failed to schedule site visit', 'error');
@@ -885,22 +855,8 @@ export const LeadProfilePage: React.FC = () => {
                 activity_type: fupType,
                 notes: fupNotes,
               });
-              updateDb(
-                (prev) =>
-                  crmService.upsertFollowUp(prev, {
-                    title: fupTitle,
-                    relatedType: 'Lead',
-                    relatedId: lead.id,
-                    propertyId: matches[0]?.propertyId,
-                    assignedAgentId: lead.assignedAgentId,
-                    date: fupDate,
-                    time: '10:30',
-                    activityType: fupType,
-                    notes: fupNotes,
-                  }),
-                'Follow-up scheduled'
-              );
               await refreshDb();
+              notify('Follow-up scheduled', 'success');
               setFupTitle('');
               setFupNotes('');
               setFupModalOpen(false);

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pencil, Plus, Trash2, UserPlus } from 'lucide-react';
 import { useCRM } from '../context/CRMContext';
+import { apiClient } from '../services/apiClient';
 import { crmService } from '../services/crmService';
 import { Investment } from '../types/crm';
 import {
@@ -17,7 +18,7 @@ import {
 } from '../components/common/UIPrimitives';
 
 export const InvestmentsPage: React.FC = () => {
-  const { db, navigate, updateDb } = useCRM();
+  const { db, navigate, updateDb, refreshDb, notify } = useCRM();
   const currency = db.settings.currencySymbol;
 
   const [invModalOpen, setInvModalOpen] = useState(false);
@@ -376,27 +377,33 @@ export const InvestmentsPage: React.FC = () => {
         title={editing ? `Edit Investment — ${editing.code}` : 'Log Property Investment'}
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!propertyId || !investorId || !investmentAmount) return;
-            updateDb(
-              (prev) =>
-                crmService.upsertInvestment(prev, {
-                  id: editing?.id,
-                  propertyId,
-                  investorId,
-                  investmentAmount: Number(investmentAmount),
-                  additionalExpenses: Number(additionalExpenses) || 0,
-                  expectedReturn: Number(expectedReturn) || 0,
-                  actualReturn: Number(actualReturn) || 0,
-                  investmentDate,
-                  durationMonths: Number(durationMonths) || 12,
-                  status,
-                  notes,
-                }),
-              editing ? 'Investment updated' : 'Investment logged'
-            );
-            setInvModalOpen(false);
+            try {
+              const payload = {
+                property_id: propertyId,
+                investor_id: investorId,
+                investment_amount: Number(investmentAmount),
+                additional_expenses: Number(additionalExpenses) || 0,
+                expected_return: Number(expectedReturn) || 0,
+                actual_return: Number(actualReturn) || 0,
+                investment_date: investmentDate,
+                duration_months: Number(durationMonths) || 12,
+                status,
+                notes,
+              };
+              if (editing) {
+                await apiClient.updateInvestment(editing.id, payload);
+              } else {
+                await apiClient.createInvestment(payload);
+              }
+              await refreshDb();
+              notify(editing ? 'Investment updated' : 'Investment logged', 'success');
+              setInvModalOpen(false);
+            } catch (err: any) {
+              notify(err.message || 'Failed to save investment', 'error');
+            }
           }}
           className="space-y-4"
         >
@@ -548,22 +555,25 @@ export const InvestmentsPage: React.FC = () => {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!invName.trim()) return;
-            updateDb(
-              (prev) =>
-                crmService.upsertInvestor(prev, {
-                  name: invName,
-                  phone: invPhone,
-                  email: invEmail,
-                }),
-              'Investor added'
-            );
-            setInvName('');
-            setInvPhone('');
-            setInvEmail('');
-            setInvestorModalOpen(false);
+            try {
+              const created = await apiClient.createInvestor({
+                name: invName.trim(),
+                phone: invPhone.trim() || 'N/A',
+                email: invEmail.trim() || undefined,
+              });
+              await refreshDb();
+              if (created?.id) setInvestorId(created.id);
+              notify('Investor added', 'success');
+              setInvName('');
+              setInvPhone('');
+              setInvEmail('');
+              setInvestorModalOpen(false);
+            } catch (err: any) {
+              notify(err.message || 'Failed to add investor', 'error');
+            }
           }}
           className="space-y-4"
         >
@@ -619,13 +629,16 @@ export const InvestmentsPage: React.FC = () => {
         message={`Remove investment ${deleting?.code}?`}
         confirmLabel="Delete"
         onCancel={() => setDeleting(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deleting) return;
-          updateDb(
-            (prev) => crmService.deleteInvestment(prev, deleting.id),
-            'Investment removed'
-          );
-          setDeleting(null);
+          try {
+            await apiClient.deleteInvestment(deleting.id);
+            await refreshDb();
+            notify('Investment removed', 'success');
+            setDeleting(null);
+          } catch (err: any) {
+            notify(err.message || 'Failed to delete investment', 'error');
+          }
         }}
       />
     </div>

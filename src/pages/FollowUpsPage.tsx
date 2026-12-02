@@ -517,11 +517,8 @@ export const FollowUpsPage: React.FC = () => {
                             onClick={async () => {
                               try {
                                 await apiClient.deleteFollowUp(fup.id);
-                                updateDb(
-                                  (prev) => crmService.deleteFollowUp(prev, fup.id),
-                                  'Follow-up deleted'
-                                );
                                 await refreshDb();
+                                notify('Follow-up deleted', 'success');
                               } catch (err: any) {
                                 notify(err.message || 'Failed to delete follow-up', 'error');
                               }
@@ -569,23 +566,8 @@ export const FollowUpsPage: React.FC = () => {
               } else {
                 await apiClient.createFollowUp(payload);
               }
-              updateDb(
-                (prev) =>
-                  crmService.upsertFollowUp(prev, {
-                    id: editing?.id,
-                    title,
-                    relatedType,
-                    relatedId,
-                    propertyId: propertyId || undefined,
-                    assignedAgentId,
-                    date,
-                    time,
-                    activityType,
-                    notes,
-                  }),
-                editing ? 'Follow-up updated' : 'Follow-up scheduled'
-              );
               await refreshDb();
+              notify(editing ? 'Follow-up updated' : 'Follow-up scheduled', 'success');
               setModalOpen(false);
             } catch (err: any) {
               notify(err.message || 'Failed to save follow-up', 'error');
@@ -755,27 +737,13 @@ export const FollowUpsPage: React.FC = () => {
                 next_title: scheduleNext ? nextTitle : undefined,
                 next_type: scheduleNext ? nextType : undefined,
               });
-              updateDb(
-                (prev) =>
-                  crmService.completeFollowUp(
-                    prev,
-                    completing.id,
-                    completionNotes,
-                    scheduleNext
-                      ? {
-                          date: nextDate,
-                          time: '10:30',
-                          title: nextTitle,
-                          activityType: nextType,
-                        }
-                      : undefined,
-                    contactMethod
-                  ),
+              await refreshDb();
+              notify(
                 scheduleNext
                   ? 'Follow-up completed, Last Contacted updated & next reminder scheduled'
-                  : 'Follow-up completed & Last Contacted updated'
+                  : 'Follow-up completed & Last Contacted updated',
+                'success'
               );
-              await refreshDb();
               setCompleting(null);
             } catch (err: any) {
               notify(err.message || 'Failed to complete follow-up', 'error');

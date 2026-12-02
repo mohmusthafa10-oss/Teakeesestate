@@ -594,20 +594,8 @@ export const SellerProfilePage: React.FC = () => {
                 relationship_with_property: editRel,
                 notes: editNotes,
               });
-              updateDb(
-                (prev) =>
-                  crmService.upsertSeller(prev, {
-                    id: seller.id,
-                    name: editName,
-                    phone: editPhone,
-                    whatsapp: editWhatsapp || editPhone,
-                    address: editAddress,
-                    relationshipWithProperty: editRel,
-                    notes: editNotes,
-                  }),
-                'Seller profile updated'
-              );
               await refreshDb();
+              notify('Seller profile updated', 'success');
               setEditModalOpen(false);
             } catch (err: any) {
               notify(err.message || 'Failed to update seller', 'error');
@@ -719,22 +707,8 @@ export const SellerProfilePage: React.FC = () => {
                 activity_type: fupType,
                 notes: fupNotes,
               });
-              updateDb(
-                (prev) =>
-                  crmService.upsertFollowUp(prev, {
-                    title: fupTitle,
-                    relatedType: 'Seller',
-                    relatedId: seller.id,
-                    propertyId: ownedProperties[0]?.id,
-                    assignedAgentId: seller.assignedAgentId,
-                    date: fupDate,
-                    time: '11:00',
-                    activityType: fupType,
-                    notes: fupNotes,
-                  }),
-                'Seller follow-up scheduled'
-              );
               await refreshDb();
+              notify('Seller follow-up scheduled', 'success');
               setFupModalOpen(false);
             } catch (err: any) {
               notify(err.message || 'Failed to schedule follow-up', 'error');

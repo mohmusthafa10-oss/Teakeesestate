@@ -39,6 +39,7 @@ import {
   getTodayISO,
 } from '../utils/formatters';
 import {
+  AuthenticatedMedia,
   Breadcrumbs,
   EmptyState,
   Modal,
@@ -203,37 +204,47 @@ export const PropertyProfilePage: React.FC = () => {
   const expectedPrice = property.expectedPrice ?? property.askingPrice;
   const listedDate = property.listedDate || property.addedDate;
 
-  const handleUploadImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(file.name);
+    const mediaType = isVideo ? 'video' : 'photo';
+
+    if (localStorage.getItem('crm_access_token')) {
+      try {
+        const uploaded = await apiClient.uploadFile(file, false);
+        await apiClient.addPropertyMedia(property.id, {
+          url: uploaded.url,
+          caption: file.name.replace(/\.[^.]+$/, ''),
+          is_primary: images.length === 0 && !isVideo,
+          media_type: mediaType,
+          mime_type: uploaded.mime || file.type,
+        });
+        await refreshDb();
+        notify(isVideo ? 'Property video uploaded' : 'Property photo uploaded', 'success');
+        setPhotoModalOpen(false);
+      } catch (err: any) {
+        notify(err.message || 'Failed to upload media', 'error');
+      }
+      return;
+    }
+
     const reader = new FileReader();
-    reader.onload = async () => {
+    reader.onload = () => {
       if (typeof reader.result === 'string') {
-        try {
-          const mediaType = file.type.startsWith('video/') ? 'video' : 'photo';
-          await apiClient.addPropertyMedia(property.id, {
-            url: reader.result as string,
-            caption: file.name.replace(/\.[^.]+$/, ''),
-            is_primary: images.length === 0,
-            media_type: mediaType,
-            mime_type: file.type,
-          });
-          updateDb(
-            (prev) =>
-              crmService.addPropertyImage(
-                prev,
-                property.id,
-                reader.result as string,
-                file.name.replace(/\.[^.]+$/, ''),
-                images.length === 0
-              ),
-            'Property photo uploaded'
-          );
-          await refreshDb();
-          setPhotoModalOpen(false);
-        } catch (err: any) {
-          notify(err.message || 'Failed to upload media', 'error');
-        }
+        updateDb(
+          (prev) =>
+            crmService.addPropertyImage(
+              prev,
+              property.id,
+              reader.result as string,
+              file.name.replace(/\.[^.]+$/, ''),
+              images.length === 0
+            ),
+          'Property photo uploaded'
+        );
+        setPhotoModalOpen(false);
       }
     };
     reader.readAsDataURL(file);
@@ -407,20 +418,16 @@ export const PropertyProfilePage: React.FC = () => {
           <div>
             <div className="relative h-72 sm:h-80 rounded-xl overflow-hidden bg-[#E4EBE0]">
               {currentPhoto ? (
-                /\.(mp4|webm|mov)(\?.*)?$/i.test(currentPhoto.url) ? (
-                  <video
-                    src={currentPhoto.url}
-                    controls
-                    className="w-full h-full object-cover bg-black"
-                  />
-                ) : (
-                  <img
-                    src={currentPhoto.url}
-                    alt={currentPhoto.caption}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                )
+                <AuthenticatedMedia
+                  src={currentPhoto.url}
+                  alt={currentPhoto.caption}
+                  isVideo={/\.(mp4|webm|mov)(\?.*)?$/i.test(currentPhoto.url) || currentPhoto.mediaType === 'video'}
+                  className={
+                    /\.(mp4|webm|mov)(\?.*)?$/i.test(currentPhoto.url) || currentPhoto.mediaType === 'video'
+                      ? 'w-full h-full object-cover bg-black'
+                      : 'w-full h-full object-cover'
+                  }
+                />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-xs text-[#77796F]">
                   No property photos uploaded yet
@@ -442,11 +449,17 @@ export const PropertyProfilePage: React.FC = () => {
                     idx === activePhotoIdx ? 'border-[#064E3B]' : 'border-transparent'
                   }`}
                 >
-                  <img
-                    src={img.url}
-                    alt={img.caption}
-                    className="w-full h-full object-cover"
-                  />
+                  {/\.(mp4|webm|mov)(\?.*)?$/i.test(img.url) || img.mediaType === 'video' ? (
+                    <div className="w-full h-full flex items-center justify-center bg-black text-white text-[10px]">
+                      Video
+                    </div>
+                  ) : (
+                    <AuthenticatedMedia
+                      src={img.url}
+                      alt={img.caption}
+                      className="w-full h-full object-cover"
+                    />
+                  )}
                 </button>
               ))}
             </div>
@@ -1448,17 +1461,17 @@ export const PropertyProfilePage: React.FC = () => {
       <Modal
         open={photoModalOpen}
         onClose={() => setPhotoModalOpen(false)}
-        title="Upload Property Photo"
+        title="Upload Property Photo / Video"
         maxWidthClass="max-w-md"
       >
         <div className="space-y-4">
           <label className="block border border-dashed border-[#A8B9A2] rounded-xl p-6 text-center bg-[#F1F0E8]/40 hover:bg-[#E4EBE0]/40 cursor-pointer transition-colors">
             <span className="text-xs font-medium text-[#064E3B] block">
-              Choose Image File from Device
+              Choose Image or Video File from Device
             </span>
             <input
               type="file"
-              accept="image/*"
+              accept="image/*,video/mp4,video/quicktime,video/webm"
               onChange={handleUploadImageFile}
               className="hidden"
             />
@@ -1500,17 +1513,8 @@ export const PropertyProfilePage: React.FC = () => {
                     is_primary: images.length === 0,
                     media_type: 'photo',
                   });
-                  updateDb(
-                    (prev) =>
-                      crmService.addPropertyImage(
-                        prev,
-                        property.id,
-                        newPhotoUrl.trim(),
-                        newPhotoCaption.trim()
-                      ),
-                    'Photo added'
-                  );
                   await refreshDb();
+                  notify('Photo added', 'success');
                   setNewPhotoUrl('');
                   setNewPhotoCaption('');
                   setPhotoModalOpen(false);
@@ -1604,23 +1608,25 @@ export const PropertyProfilePage: React.FC = () => {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!visitLeadId) return;
-            updateDb(
-              (prev) =>
-                crmService.addSiteVisit(prev, {
-                  propertyId: property.id,
-                  leadId: visitLeadId,
-                  agentId: property.assignedAgentId,
-                  scheduledDate: visitDate,
-                  scheduledTime: visitTime,
-                  status: 'Scheduled',
-                  feedback: '',
-                }),
-              'Site visit scheduled'
-            );
-            setVisitModalOpen(false);
+            try {
+              await apiClient.createSiteVisit({
+                property_id: property.id,
+                lead_id: visitLeadId,
+                agent_id: property.assignedAgentId,
+                scheduled_date: visitDate,
+                scheduled_time: visitTime,
+                status: 'Scheduled',
+                feedback: '',
+              });
+              await refreshDb();
+              notify('Site visit scheduled', 'success');
+              setVisitModalOpen(false);
+            } catch (err: any) {
+              notify(err.message || 'Failed to schedule site visit', 'error');
+            }
           }}
           className="space-y-4"
         >
@@ -1688,27 +1694,29 @@ export const PropertyProfilePage: React.FC = () => {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!fupTitle.trim() || !seller) return;
-            updateDb(
-              (prev) =>
-                crmService.upsertFollowUp(prev, {
-                  title: fupTitle,
-                  relatedType: 'Seller',
-                  relatedId: seller.id,
-                  propertyId: property.id,
-                  assignedAgentId: property.assignedAgentId,
-                  date: fupDate,
-                  time: '10:30',
-                  activityType: fupType,
-                  notes: fupNotes,
-                }),
-              'Follow-up scheduled'
-            );
-            setFupTitle('');
-            setFupNotes('');
-            setFollowUpModalOpen(false);
+            try {
+              await apiClient.createFollowUp({
+                title: fupTitle.trim(),
+                related_type: 'Seller',
+                related_id: seller.id,
+                property_id: property.id,
+                assigned_agent_id: property.assignedAgentId,
+                date: fupDate,
+                time: '10:30',
+                activity_type: fupType,
+                notes: fupNotes,
+              });
+              await refreshDb();
+              notify('Follow-up scheduled', 'success');
+              setFupTitle('');
+              setFupNotes('');
+              setFollowUpModalOpen(false);
+            } catch (err: any) {
+              notify(err.message || 'Failed to schedule follow-up', 'error');
+            }
           }}
           className="space-y-4"
         >

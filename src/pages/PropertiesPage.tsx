@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useCRM } from '../context/CRMContext';
 import { crmService } from '../services/crmService';
-import { apiClient } from '../services/apiClient';
+import { apiClient, resolveMediaUrl } from '../services/apiClient';
 import { Property, PropertyCategory, PropertyStatus, PropertyType } from '../types/crm';
 import {
   calculateDaysSince,
@@ -98,13 +98,13 @@ export const PropertiesPage: React.FC = () => {
 
         if (q) {
           const match =
-            p.title.toLowerCase().includes(q) ||
-            p.code.toLowerCase().includes(q) ||
-            p.location.toLowerCase().includes(q) ||
-            p.district.toLowerCase().includes(q) ||
-            p.panchayath.toLowerCase().includes(q) ||
-            p.locality.toLowerCase().includes(q) ||
-            p.description.toLowerCase().includes(q) ||
+            (p.title || '').toLowerCase().includes(q) ||
+            (p.code || '').toLowerCase().includes(q) ||
+            (p.location || '').toLowerCase().includes(q) ||
+            (p.district || '').toLowerCase().includes(q) ||
+            (p.panchayath || '').toLowerCase().includes(q) ||
+            (p.locality || '').toLowerCase().includes(q) ||
+            (p.description || '').toLowerCase().includes(q) ||
             (seller?.name || '').toLowerCase().includes(q);
           if (!match) return false;
         }
@@ -165,8 +165,10 @@ export const PropertiesPage: React.FC = () => {
   );
 
   const getPrimaryImage = (propertyId: string) =>
-    db.propertyImages.find((i) => i.propertyId === propertyId && i.isPrimary)?.url ||
-    db.propertyImages.find((i) => i.propertyId === propertyId)?.url;
+    resolveMediaUrl(
+      db.propertyImages.find((i) => i.propertyId === propertyId && i.isPrimary)?.url ||
+        db.propertyImages.find((i) => i.propertyId === propertyId)?.url
+    );
 
   const getSellerName = (sellerId: string) =>
     db.sellers.find((s) => s.id === sellerId)?.name || 'Unknown';
@@ -645,11 +647,10 @@ export const PropertiesPage: React.FC = () => {
                       }
                       className="w-full h-48 overflow-hidden block bg-[#E4EBE0] cursor-pointer"
                     >
-                      <img
+                      <PropertyThumbnail
                         src={getPrimaryImage(prop.id)}
                         alt={prop.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover hover:scale-[1.02] transition-transform duration-300"
+                        className="w-full h-full border-0 hover:scale-[1.02] transition-transform duration-300"
                       />
                     </button>
                     <div className="p-5 space-y-2.5">
@@ -744,10 +745,10 @@ export const PropertiesPage: React.FC = () => {
                 const coords = getPropertyCoords(active);
                 return (
                   <div className="space-y-4">
-                    <img
+                    <PropertyThumbnail
                       src={getPrimaryImage(active.id)}
                       alt={active.title}
-                      className="w-full h-44 object-cover rounded-xl bg-[#E4EBE0]"
+                      className="w-full h-44 rounded-xl"
                     />
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
@@ -838,11 +839,8 @@ export const PropertiesPage: React.FC = () => {
           if (!deletingProperty) return;
           try {
             await apiClient.deleteProperty(deletingProperty.id);
-            updateDb(
-              (prev) => crmService.deleteProperty(prev, deletingProperty.id),
-              'Property record removed'
-            );
             await refreshDb();
+            notify('Property record removed', 'success');
           } catch (err: any) {
             notify(err.message || 'Failed to delete property', 'error');
           } finally {

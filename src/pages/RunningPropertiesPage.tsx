@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { CalendarPlus, Eye, Search } from 'lucide-react';
 import { useCRM } from '../context/CRMContext';
+import { apiClient, resolveMediaUrl } from '../services/apiClient';
 import { crmService } from '../services/crmService';
 import { PropertyStatus, RunningCategory } from '../types/crm';
 import { formatCurrency, formatDateTime, getTodayISO } from '../utils/formatters';
@@ -22,7 +23,7 @@ const CATEGORIES: ('All Running' | RunningCategory)[] = [
 ];
 
 export const RunningPropertiesPage: React.FC = () => {
-  const { db, navigate, updateDb, visibleProperties } = useCRM();
+  const { db, navigate, updateDb, visibleProperties, refreshDb, notify } = useCRM();
   const currency = db.settings.currencySymbol;
 
   const [categoryTab, setCategoryTab] = useState<'All Running' | RunningCategory>(
@@ -69,9 +70,9 @@ export const RunningPropertiesPage: React.FC = () => {
       if (q) {
         const seller = db.sellers.find((s) => s.id === p.sellerId)?.name || '';
         const hit =
-          p.title.toLowerCase().includes(q) ||
-          p.location.toLowerCase().includes(q) ||
-          p.code.toLowerCase().includes(q) ||
+          (p.title || '').toLowerCase().includes(q) ||
+          (p.location || p.locality || '').toLowerCase().includes(q) ||
+          (p.code || '').toLowerCase().includes(q) ||
           seller.toLowerCase().includes(q);
         if (!hit) return false;
       }
@@ -80,8 +81,10 @@ export const RunningPropertiesPage: React.FC = () => {
   }, [visibleProperties, db.sellers, categoryTab, groupFilter, search]);
 
   const getPrimaryImage = (propertyId: string) =>
-    db.propertyImages.find((i) => i.propertyId === propertyId && i.isPrimary)?.url ||
-    db.propertyImages.find((i) => i.propertyId === propertyId)?.url;
+    resolveMediaUrl(
+      db.propertyImages.find((i) => i.propertyId === propertyId && i.isPrimary)?.url ||
+        db.propertyImages.find((i) => i.propertyId === propertyId)?.url
+    );
 
   const getLastActivity = (propertyId: string) => {
     const log = db.activityLogs.find((a) => a.entityId === propertyId);
@@ -360,26 +363,28 @@ export const RunningPropertiesPage: React.FC = () => {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!nextActionModal || !actionTitle.trim()) return;
-            updateDb(
-              (prev) =>
-                crmService.upsertFollowUp(prev, {
-                  title: actionTitle,
-                  relatedType: 'Seller',
-                  relatedId: nextActionModal.sellerId,
-                  propertyId: nextActionModal.propertyId,
-                  assignedAgentId: nextActionModal.agentId,
-                  date: actionDate,
-                  time: '11:00',
-                  activityType: 'Call',
-                  notes: 'Scheduled from Running Properties board.',
-                }),
-              'Next action scheduled'
-            );
-            setActionTitle('');
-            setNextActionModal(null);
+            try {
+              await apiClient.createFollowUp({
+                title: actionTitle.trim(),
+                related_type: 'Seller',
+                related_id: nextActionModal.sellerId,
+                property_id: nextActionModal.propertyId,
+                assigned_agent_id: nextActionModal.agentId,
+                date: actionDate,
+                time: '11:00',
+                activity_type: 'Call',
+                notes: 'Scheduled from Running Properties board.',
+              });
+              await refreshDb();
+              notify('Next action scheduled', 'success');
+              setActionTitle('');
+              setNextActionModal(null);
+            } catch (err: any) {
+              notify(err.message || 'Failed to schedule next action', 'error');
+            }
           }}
           className="space-y-4"
         >

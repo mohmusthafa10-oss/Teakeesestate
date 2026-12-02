@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
+from fastapi import HTTPException, status
 from sqlalchemy import and_, desc, func, or_, select, text
 from sqlalchemy.orm import Session
 
@@ -804,8 +805,29 @@ def update_deal(db: Session, deal_id: str, data: DealUpdate, actor_id: Optional[
     if not deal:
         return None
 
+    updates = data.model_dump(exclude_unset=True)
+    # Non-nullable required fields should ignore explicit None rather than crashing DB
+    non_nullable_fields = {"deal_type", "lead_id", "seller_id", "property_id", "agreed_price", "commission_rate", "commission_amount", "deal_date", "status"}
+    for req_field in non_nullable_fields:
+        if req_field in updates and updates[req_field] is None:
+            updates.pop(req_field)
+
+    # Validate updated foreign keys explicitly
+    if "lead_id" in updates:
+        if not db.query(Lead).filter(Lead.id == updates["lead_id"]).first():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Referenced lead does not exist")
+    if "seller_id" in updates:
+        if not db.query(Seller).filter(Seller.id == updates["seller_id"]).first():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Referenced seller does not exist")
+    if "property_id" in updates:
+        if not db.query(Property).filter(Property.id == updates["property_id"]).first():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Referenced property does not exist")
+    if "assigned_agent_id" in updates and updates["assigned_agent_id"] is not None:
+        if not db.query(User).filter(User.id == updates["assigned_agent_id"]).first():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Referenced agent does not exist")
+
     prev_status = deal.status
-    for field, val in data.model_dump(exclude_unset=True).items():
+    for field, val in updates.items():
         setattr(deal, field, val)
 
     if prev_status != "Closed" and deal.status == "Closed":

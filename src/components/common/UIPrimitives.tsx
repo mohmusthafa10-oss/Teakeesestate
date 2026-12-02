@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useCRM } from '../../context/CRMContext';
+import { apiClient, isBackendMediaUrl, resolveMediaUrl } from '../../services/apiClient';
 import { getStatusTone } from '../../utils/formatters';
 
 export const StatusTag: React.FC<{ status: string; className?: string }> = ({
@@ -233,14 +234,109 @@ export const EmptyState: React.FC<{
   </div>
 );
 
+export const useAuthenticatedMediaSrc = (src?: string) => {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    setFailed(false);
+    setBlobUrl(null);
+
+    if (!src) return;
+    if (!isBackendMediaUrl(src)) {
+      setBlobUrl(resolveMediaUrl(src));
+      return;
+    }
+
+    const token = typeof window !== 'undefined' ? localStorage.getItem('crm_access_token') : null;
+    if (!token) {
+      setBlobUrl(resolveMediaUrl(src));
+      return;
+    }
+
+    apiClient
+      .fetchMediaBlobUrl(src)
+      .then((url) => {
+        if (!active) {
+          if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
+          return;
+        }
+        if (url) {
+          createdUrl = url;
+          setBlobUrl(url);
+        } else {
+          setFailed(true);
+        }
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl && createdUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [src]);
+
+  return { mediaSrc: blobUrl, failed, setFailed };
+};
+
+export const AuthenticatedMedia: React.FC<{
+  src?: string;
+  alt: string;
+  isVideo?: boolean;
+  controls?: boolean;
+  className?: string;
+  fallback?: React.ReactNode;
+}> = ({ src, alt, isVideo = false, controls = true, className = '', fallback }) => {
+  const { mediaSrc, failed, setFailed } = useAuthenticatedMediaSrc(src);
+
+  if (!src || failed || !mediaSrc) {
+    return (
+      <>
+        {fallback || (
+          <div className={`${className} bg-[#E4EBE0] text-[#77796F] flex items-center justify-center text-xs`}>
+            Media unavailable
+          </div>
+        )}
+      </>
+    );
+  }
+
+  if (isVideo) {
+    return (
+      <video
+        src={mediaSrc}
+        controls={controls}
+        onError={() => setFailed(true)}
+        className={className}
+      />
+    );
+  }
+
+  return (
+    <img
+      src={mediaSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={className}
+    />
+  );
+};
+
 export const PropertyThumbnail: React.FC<{
   src?: string;
   alt: string;
   className?: string;
 }> = ({ src, alt, className = 'w-12 h-10 rounded-lg' }) => {
-  const [failed, setFailed] = useState(false);
+  const { mediaSrc, failed, setFailed } = useAuthenticatedMediaSrc(src);
 
-  if (!src || failed) {
+  if (!src || failed || !mediaSrc) {
     return (
       <div
         className={`${className} bg-[#E4EBE0] text-[#064E3B] flex items-center justify-center border border-[#E5E4DA] shrink-0`}
@@ -252,7 +348,7 @@ export const PropertyThumbnail: React.FC<{
 
   return (
     <img
-      src={src}
+      src={mediaSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}

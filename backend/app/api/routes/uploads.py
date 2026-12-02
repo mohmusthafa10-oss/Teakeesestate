@@ -22,7 +22,8 @@ from app.models.models import (
 
 router = APIRouter(prefix="/api/uploads", tags=["Uploads"])
 
-ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".pdf", ".docx", ".doc"}
+ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".pdf", ".docx", ".doc", ".mp4", ".mov", ".webm"}
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm"}
 ALLOWED_MIME = {
     "image/jpeg",
     "image/png",
@@ -30,6 +31,9 @@ ALLOWED_MIME = {
     "application/pdf",
     "application/msword",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "video/mp4",
+    "video/quicktime",
+    "video/webm",
 }
 EXTENSION_TO_MIME = {
     ".jpg": {"image/jpeg"},
@@ -39,6 +43,9 @@ EXTENSION_TO_MIME = {
     ".pdf": {"application/pdf"},
     ".doc": {"application/msword"},
     ".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+    ".mp4": {"video/mp4"},
+    ".mov": {"video/quicktime", "video/mp4"},
+    ".webm": {"video/webm"},
 }
 
 SAFE_FILENAME_PATTERN = re.compile(r"^[a-zA-Z0-9_\-\.]+$")
@@ -90,8 +97,12 @@ async def upload_file(
 
     dest_path = os.path.join(upload_dir, filename)
 
-    # Stream the upload to disk while enforcing size limit (5 MiB)
-    max_size = 5 * 1024 * 1024
+    # Stream the upload to disk while enforcing size limit (15 MiB for video, 5 MiB for image/doc)
+    is_video = ext in ALLOWED_VIDEO_EXTENSIONS
+    if is_video and private:
+        raise HTTPException(status_code=400, detail="Videos cannot be uploaded as private documents")
+    max_size = (15 * 1024 * 1024) if is_video else (5 * 1024 * 1024)
+    limit_label = "15 MiB" if is_video else "5 MiB"
     total = 0
     try:
         with open(dest_path, "wb") as out_file:
@@ -104,7 +115,7 @@ async def upload_file(
                     out_file.close()
                     if os.path.exists(dest_path):
                         os.remove(dest_path)
-                    raise HTTPException(status_code=400, detail="File size exceeds 5 MiB limit")
+                    raise HTTPException(status_code=400, detail=f"File size exceeds {limit_label} limit")
                 out_file.write(chunk)
     finally:
         file.file.close()

@@ -16,7 +16,7 @@ import {
   PropertyType,
   SellerRelationship,
 } from '../types/crm';
-import { Breadcrumbs } from '../components/common/UIPrimitives';
+import { Breadcrumbs, PropertyThumbnail } from '../components/common/UIPrimitives';
 import { LocationPickerMap } from '../components/map/LocationPickerMap';
 import { getTodayISO } from '../utils/formatters';
 
@@ -192,10 +192,26 @@ export const AddSellerPropertyPage: React.FC = () => {
   const [newDocType, setNewDocType] = useState('Title Deed');
   const [errorMsg, setErrorMsg] = useState('');
 
-  const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files) return;
-    Array.from(files).forEach((file) => {
+    const selected = Array.from(files);
+    e.target.value = '';
+    if (localStorage.getItem('crm_access_token')) {
+      for (const file of selected) {
+        try {
+          const uploaded = await apiClient.uploadFile(file, false);
+          setImages((prev) => [
+            ...prev,
+            { url: uploaded.url, caption: file.name.replace(/\.[^.]+$/, '') },
+          ]);
+        } catch (err: any) {
+          setErrorMsg(err.message || `Failed to upload ${file.name}`);
+        }
+      }
+      return;
+    }
+    selected.forEach((file) => {
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result === 'string') {
@@ -330,6 +346,9 @@ export const AddSellerPropertyPage: React.FC = () => {
           const apiRes = await apiClient.registerSellerAndProperty(payload);
           createdPropertyId = apiRes.property.id;
           await refreshDb();
+          notify(`Seller & Property (${apiRes.property.code || nextPropertyCode}) registered across CRM`, 'success');
+          navigate({ page: 'property-detail', id: createdPropertyId });
+          return;
         } catch (apiErr: any) {
           setErrorMsg(apiErr.message || 'Failed to register property with backend database.');
           return;
@@ -1157,10 +1176,10 @@ export const AddSellerPropertyPage: React.FC = () => {
                   key={`${img.url.slice(0, 24)}-${idx}`}
                   className="border border-[#E5E4DA] rounded-xl p-2 bg-[#F1F0E8]/30 space-y-2"
                 >
-                  <img
+                  <PropertyThumbnail
                     src={img.url}
                     alt={img.caption}
-                    className="w-full h-28 object-cover rounded-lg bg-[#E4EBE0]"
+                    className="w-full h-28 rounded-lg"
                   />
                   <div className="flex items-center gap-1.5">
                     <input

@@ -491,6 +491,12 @@ class DealCreate(DealBase):
     pass
 
 class DealUpdate(BaseModel):
+    deal_type: Optional[str] = None
+    lead_id: Optional[str] = None
+    seller_id: Optional[str] = None
+    property_id: Optional[str] = None
+    assigned_agent_id: Optional[str] = None
+    deal_date: Optional[date] = None
     status: Optional[str] = None
     agreed_price: Optional[Decimal] = None
     commission_rate: Optional[Decimal] = None
@@ -522,9 +528,83 @@ class InvestmentCreate(InvestmentBase):
     pass
 
 class InvestmentUpdate(BaseModel):
+    property_id: Optional[str] = None
+    investor_id: Optional[str] = None
+    investment_amount: Optional[Decimal] = None
+    additional_expenses: Optional[Decimal] = None
+    expected_return: Optional[Decimal] = None
     actual_return: Optional[Decimal] = None
+    investment_date: Optional[date] = None
+    duration_months: Optional[int] = None
     status: Optional[str] = None
     notes: Optional[str] = None
+
+
+class InvestorBase(BaseModel):
+    name: str
+    phone: str
+    email: Optional[str] = None
+    notes: Optional[str] = ""
+
+
+class InvestorCreate(InvestorBase):
+    pass
+
+
+class InvestorUpdate(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class InvestorResponse(InvestorBase):
+    id: str
+    created_at: datetime
+    updated_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TenantBase(BaseModel):
+    name: str
+    phone: str
+    email: Optional[str] = None
+    id_proof: Optional[str] = None
+    notes: Optional[str] = ""
+
+
+class TenantCreate(TenantBase):
+    pass
+
+
+class TenantUpdate(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    id_proof: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class TenantResponse(TenantBase):
+    id: str
+    created_at: datetime
+    updated_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ExpenseCreate(BaseModel):
+    entity_type: str = "Rental"
+    entity_id: str
+    category: str
+    description: Optional[str] = ""
+    amount: Decimal
+    date: date
+
+
+class ExpenseResponse(ExpenseCreate):
+    id: str
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
 
 class InvestmentResponse(InvestmentBase):
     id: str

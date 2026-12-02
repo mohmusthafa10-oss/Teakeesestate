@@ -3,6 +3,7 @@ import L from 'leaflet';
 import 'leaflet.markercluster';
 import { LocateFixed, MapPin, Minus, Plus } from 'lucide-react';
 import { Property, PropertyImage, PropertyStatus } from '../../types/crm';
+import { resolveMediaUrl } from '../../services/apiClient';
 import { formatCurrency } from '../../utils/formatters';
 import { getPropertyCoords, getStatusPinStyle } from '../../utils/geo';
 
@@ -91,9 +92,11 @@ export const PropertyPortfolioMap: React.FC<PropertyPortfolioMapProps> = ({
   }, [properties]);
 
   const getPrimaryImage = (propertyId: string) =>
-    images.find((i) => i.propertyId === propertyId && i.isPrimary)?.url ||
-    images.find((i) => i.propertyId === propertyId)?.url ||
-    '';
+    resolveMediaUrl(
+      images.find((i) => i.propertyId === propertyId && i.isPrimary)?.url ||
+        images.find((i) => i.propertyId === propertyId)?.url ||
+        ''
+    );
 
   const fitAllMarkers = () => {
     const map = mapRef.current;

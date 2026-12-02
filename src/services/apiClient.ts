@@ -43,6 +43,34 @@ const API_BASE = resolveApiBase();
 const TOKEN_KEY = 'crm_access_token';
 const REFRESH_KEY = 'crm_refresh_token';
 
+/**
+ * Resolve backend media URLs (e.g. /uploads/<key>, /api/uploads/...) against API_BASE.
+ * Never embeds auth tokens into URLs (prevents browser history, Referer, and server log leaks).
+ */
+export function resolveMediaUrl(rawUrl?: string | null): string {
+  if (!rawUrl) return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:') || /^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  const isBackendUpload = trimmed.startsWith('/uploads/') || trimmed.startsWith('/api/uploads/');
+  if (!isBackendUpload) {
+    return trimmed;
+  }
+  return `${API_BASE}${trimmed}`;
+}
+
+export function isBackendMediaUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  const trimmed = rawUrl.trim();
+  return (
+    trimmed.startsWith('/uploads/') ||
+    trimmed.startsWith('/api/uploads/') ||
+    (!!API_BASE && (trimmed.startsWith(`${API_BASE}/uploads/`) || trimmed.startsWith(`${API_BASE}/api/uploads/`)))
+  );
+}
+
 class ApiClient {
   private getHeaders(contentType: boolean = true): HeadersInit {
     const headers: Record<string, string> = {};
@@ -83,7 +111,9 @@ class ApiClient {
           errorMsg = typeof errJson.detail === 'string' ? errJson.detail : JSON.stringify(errJson.detail);
         }
       } catch {}
-      throw new Error(errorMsg);
+      const err: any = new Error(errorMsg);
+      err.status = res.status;
+      throw err;
     }
 
     if (res.status === 204) {
@@ -250,6 +280,40 @@ class ApiClient {
   async deleteProperty(id: string): Promise<any> {
     return this.request(`/api/properties/${id}`, {
       method: 'DELETE',
+    });
+  }
+
+  async fetchMediaBlobUrl(rawUrl: string): Promise<string | null> {
+    const resolved = resolveMediaUrl(rawUrl);
+    if (!resolved) return null;
+    if (!isBackendMediaUrl(resolved)) return resolved;
+    const doFetch = async () => {
+      const headers: Record<string, string> = {};
+      const token = localStorage.getItem(TOKEN_KEY);
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      return fetch(resolved, { headers });
+    };
+    let res = await doFetch();
+    if (res.status === 401 && localStorage.getItem(REFRESH_KEY)) {
+      const refreshed = await this.refreshToken();
+      if (refreshed) {
+        res = await doFetch();
+      }
+    }
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  }
+
+  async uploadFile(
+    file: File,
+    isPrivate: boolean = false
+  ): Promise<{ filename: string; storage_key: string; size: number; mime: string; private: boolean; url: string }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.request(`/api/uploads?private=${isPrivate ? 'true' : 'false'}`, {
+      method: 'POST',
+      body: formData,
     });
   }
 
@@ -461,7 +525,88 @@ class ApiClient {
     });
   }
 
-  // ==================== RENTALS ====================
+  async updateInvestment(id: string, data: any): Promise<Investment> {
+    return this.request<Investment>(`/api/finance/investments/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteInvestment(id: string): Promise<any> {
+    return this.request(`/api/finance/investments/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getInvestors(): Promise<any[]> {
+    return this.request<any[]>('/api/finance/investors');
+  }
+
+  async createInvestor(data: { name: string; phone: string; email?: string; notes?: string }): Promise<any> {
+    return this.request<any>('/api/finance/investors', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateInvestor(id: string, data: any): Promise<any> {
+    return this.request<any>(`/api/finance/investors/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteInvestor(id: string): Promise<any> {
+    return this.request(`/api/finance/investors/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getExpenses(params: { entity_type?: string; entity_id?: string } = {}): Promise<any[]> {
+    const query = new URLSearchParams();
+    if (params.entity_type) query.append('entity_type', params.entity_type);
+    if (params.entity_id) query.append('entity_id', params.entity_id);
+    const qs = query.toString();
+    return this.request<any[]>(`/api/finance/expenses${qs ? `?${qs}` : ''}`);
+  }
+
+  async createExpense(data: { entity_type: string; entity_id: string; category: string; description?: string; amount: number; date: string }): Promise<any> {
+    return this.request<any>('/api/finance/expenses', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteExpense(id: string): Promise<any> {
+    return this.request(`/api/finance/expenses/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // ==================== RENTALS & TENANTS ====================
+  async getTenants(): Promise<any[]> {
+    return this.request<any[]>('/api/rentals/tenants');
+  }
+
+  async createTenant(data: { name: string; phone: string; email?: string; id_proof?: string; notes?: string }): Promise<any> {
+    return this.request<any>('/api/rentals/tenants', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateTenant(id: string, data: any): Promise<any> {
+    return this.request<any>(`/api/rentals/tenants/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteTenant(id: string): Promise<any> {
+    return this.request(`/api/rentals/tenants/${id}`, {
+      method: 'DELETE',
+    });
+  }
   async getRentals(property_id?: string): Promise<RentalBooking[]> {
     const query = property_id ? `?property_id=${property_id}` : '';
     return this.request<RentalBooking[]>(`/api/rentals${query}`);

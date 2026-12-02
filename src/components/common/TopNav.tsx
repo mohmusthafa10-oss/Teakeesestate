@@ -72,31 +72,31 @@ export const TopNav: React.FC<{ onOpenMobileSidebar: () => void }> = ({
       properties: visibleProperties
         .filter(
           (p) =>
-            p.title.toLowerCase().includes(q) ||
-            p.code.toLowerCase().includes(q) ||
-            p.location.toLowerCase().includes(q) ||
-            p.type.toLowerCase().includes(q)
+            (p.title || '').toLowerCase().includes(q) ||
+            (p.code || '').toLowerCase().includes(q) ||
+            (p.location || p.locality || p.district || '').toLowerCase().includes(q) ||
+            (p.type || '').toLowerCase().includes(q)
         )
         .slice(0, 4),
       leads: visibleLeads
         .filter(
           (l) =>
-            l.name.toLowerCase().includes(q) ||
-            l.code.toLowerCase().includes(q) ||
-            l.phone.includes(q) ||
-            l.preferredLocation.toLowerCase().includes(q)
+            (l.name || '').toLowerCase().includes(q) ||
+            (l.code || '').toLowerCase().includes(q) ||
+            (l.phone || '').includes(q) ||
+            (l.preferredLocation || '').toLowerCase().includes(q)
         )
         .slice(0, 4),
       sellers: visibleSellers
         .filter(
           (s) =>
-            s.name.toLowerCase().includes(q) ||
-            s.code.toLowerCase().includes(q) ||
-            s.phone.includes(q)
+            (s.name || '').toLowerCase().includes(q) ||
+            (s.code || '').toLowerCase().includes(q) ||
+            (s.phone || '').includes(q)
         )
         .slice(0, 3),
       deals: visibleDeals
-        .filter((d) => d.code.toLowerCase().includes(q) || d.status.toLowerCase().includes(q))
+        .filter((d) => (d.code || '').toLowerCase().includes(q) || (d.status || '').toLowerCase().includes(q))
         .slice(0, 2),
     };
   }, [searchQuery, visibleProperties, visibleLeads, visibleSellers, visibleDeals]);

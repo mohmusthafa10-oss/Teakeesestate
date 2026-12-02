@@ -62,10 +62,10 @@ export const SellersPage: React.FC = () => {
     return visibleSellers.filter((s) => {
       if (q) {
         const hit =
-          s.name.toLowerCase().includes(q) ||
-          s.code.toLowerCase().includes(q) ||
-          s.phone.includes(q) ||
-          s.address.toLowerCase().includes(q) ||
+          (s.name || '').toLowerCase().includes(q) ||
+          (s.code || '').toLowerCase().includes(q) ||
+          (s.phone || '').includes(q) ||
+          (s.address || '').toLowerCase().includes(q) ||
           (s.relationshipWithProperty || '').toLowerCase().includes(q);
         if (!hit) return false;
       }
@@ -107,23 +107,8 @@ export const SellersPage: React.FC = () => {
           assigned_agent_id: assignedAgentId,
         });
       }
-      updateDb(
-        (prev) =>
-          crmService.upsertSeller(prev, {
-            id: editingSeller?.id,
-            name,
-            phone,
-            whatsapp: whatsapp || phone,
-            address,
-            relationshipWithProperty,
-            notes,
-            assignedAgentId,
-          }),
-        editingSeller
-          ? 'Seller record updated'
-          : 'New seller registered'
-      );
       await refreshDb();
+      notify(editingSeller ? 'Seller record updated' : 'New seller registered', 'success');
       setSellerModalOpen(false);
     } catch (err: any) {
       notify(err.message || 'Failed to save seller', 'error');
@@ -437,11 +422,8 @@ export const SellersPage: React.FC = () => {
           if (!deletingSeller) return;
           try {
             await apiClient.deleteSeller(deletingSeller.id);
-            updateDb(
-              (prev) => crmService.deleteSeller(prev, deletingSeller.id),
-              'Seller record removed'
-            );
             await refreshDb();
+            notify('Seller record removed', 'success');
           } catch (err: any) {
             notify(err.message || 'Failed to delete seller', 'error');
           } finally {

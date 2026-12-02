@@ -24,6 +24,6 @@ def recent_activities(
 ):
     query = db.query(ActivityLog)
     if current_user.role == "Agent":
-        query = query.filter(ActivityLog.user_id == current_user.id)
+        query = query.filter(ActivityLog.actor_id == current_user.id)
     return query.order_by(ActivityLog.timestamp.desc()).limit(25).all()
 

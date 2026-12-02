@@ -321,15 +321,8 @@ export const RentalsPage: React.FC = () => {
                             const newStatus = e.target.value as RentalStatus;
                             try {
                               await apiClient.updateRental(b.id, { status: newStatus });
-                              updateDb(
-                                (prev) =>
-                                  crmService.upsertRentalBooking(prev, {
-                                    ...b,
-                                    status: newStatus,
-                                  }),
-                                `Rental status changed to ${newStatus}`
-                              );
                               await refreshDb();
+                              notify(`Rental status changed to ${newStatus}`, 'success');
                             } catch (err: any) {
                               notify(err.message || 'Failed to update rental status', 'error');
                             }
@@ -415,26 +408,8 @@ export const RentalsPage: React.FC = () => {
               } else {
                 await apiClient.createRental(payload);
               }
-              updateDb(
-                (prev) =>
-                  crmService.upsertRentalBooking(prev, {
-                    id: editing?.id,
-                    propertyId,
-                    tenantId: tenantId || undefined,
-                    rentalType,
-                    rateAmount: Number(rateAmount),
-                    bookingDate,
-                    checkIn,
-                    checkOut,
-                    deposit: Number(deposit) || 0,
-                    contractRef,
-                    incomeReceived: Number(incomeReceived) || 0,
-                    status,
-                    maintenanceNotes,
-                  }),
-                editing ? 'Rental updated' : 'Rental booking created'
-              );
               await refreshDb();
+              notify(editing ? 'Rental updated' : 'Rental booking created', 'success');
               setBookingModalOpen(false);
             } catch (err: any) {
               notify(err.message || 'Failed to save rental booking', 'error');
@@ -597,24 +572,27 @@ export const RentalsPage: React.FC = () => {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!tenName.trim()) return;
-            updateDb(
-              (prev) =>
-                crmService.upsertTenant(prev, {
-                  name: tenName,
-                  phone: tenPhone,
-                  email: tenEmail,
-                  idProof: tenIdProof,
-                }),
-              'Tenant / Guest registered'
-            );
-            setTenName('');
-            setTenPhone('');
-            setTenEmail('');
-            setTenIdProof('');
-            setTenantModalOpen(false);
+            try {
+              const created = await apiClient.createTenant({
+                name: tenName.trim(),
+                phone: tenPhone.trim() || 'N/A',
+                email: tenEmail.trim() || undefined,
+                id_proof: tenIdProof.trim() || undefined,
+              });
+              await refreshDb();
+              if (created?.id) setTenantId(created.id);
+              notify('Tenant / Guest registered', 'success');
+              setTenName('');
+              setTenPhone('');
+              setTenEmail('');
+              setTenIdProof('');
+              setTenantModalOpen(false);
+            } catch (err: any) {
+              notify(err.message || 'Failed to register tenant', 'error');
+            }
           }}
           className="space-y-4"
         >
@@ -682,24 +660,26 @@ export const RentalsPage: React.FC = () => {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!expenseTarget || !expAmount) return;
-            updateDb(
-              (prev) =>
-                crmService.addExpense(prev, {
-                  entityType: 'Rental',
-                  entityId: expenseTarget.id,
-                  category: expCategory,
-                  description: expDesc,
-                  amount: Number(expAmount),
-                  date: expDate,
-                }),
-              'Rental expense logged'
-            );
-            setExpDesc('');
-            setExpAmount('');
-            setExpenseTarget(null);
+            try {
+              await apiClient.createExpense({
+                entity_type: 'Rental',
+                entity_id: expenseTarget.id,
+                category: expCategory,
+                description: expDesc,
+                amount: Number(expAmount),
+                date: expDate,
+              });
+              await refreshDb();
+              notify('Rental expense logged', 'success');
+              setExpDesc('');
+              setExpAmount('');
+              setExpenseTarget(null);
+            } catch (err: any) {
+              notify(err.message || 'Failed to log expense', 'error');
+            }
           }}
           className="space-y-4"
         >
@@ -770,11 +750,8 @@ export const RentalsPage: React.FC = () => {
           if (!deleting) return;
           try {
             await apiClient.deleteRental(deleting.id);
-            updateDb(
-              (prev) => crmService.deleteRentalBooking(prev, deleting.id),
-              'Rental booking deleted'
-            );
             await refreshDb();
+            notify('Rental booking deleted', 'success');
           } catch (err: any) {
             notify(err.message || 'Failed to delete rental booking', 'error');
           } finally {

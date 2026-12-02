@@ -36,7 +36,7 @@ interface CRMContextValue {
   dismissToast: (id: string) => void;
   updateDb: (updater: (prev: CRMDatabase) => CRMDatabase, toastMsg?: string) => boolean;
   resetDemo: () => void;
-  refreshDb: () => Promise<void>;
+  refreshDb: (roleOverride?: string) => Promise<void>;
   // Scoped datasets respecting Admin vs Agent role permissions
   visibleProperties: CRMDatabase['properties'];
   visibleSellers: CRMDatabase['sellers'];
@@ -149,7 +149,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setAuthUser(user);
           setIsAuthenticated(true);
           setIsLoading(false);
-          refreshDb();
+          refreshDb(user.role);
           if (currentRoute.page === 'login') {
             navigate({ page: 'dashboard' });
           } else if (currentRoute.page === 'admin-submissions' && user.role !== 'Admin') {
@@ -201,47 +201,140 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, [navigate, authUser, notify]);
 
-  const refreshDb = useCallback(async () => {
+  const refreshDb = useCallback(async (roleOverride?: string) => {
     try {
-      const results = await Promise.allSettled([
-        apiClient.getProperties({ page_size: 100 }),
-        apiClient.getSellers({ page_size: 100 }),
-        apiClient.getLeads({ page_size: 100 }),
-        apiClient.getFollowUps({ page_size: 100 }),
-        apiClient.getDeals({ page_size: 100 }),
-        apiClient.getRentals(),
-        apiClient.getSettings(),
-        apiClient.getUsers(),
-      ]);
-      const [propsRes, sellersRes, leadsRes, followUpsRes, dealsRes, rentalsRes, settingsRes, usersRes] = results;
+      const effectiveRole = roleOverride || authUser?.role || 'Agent';
+      const canAdmin = effectiveRole === 'Admin';
+      const canAgent = effectiveRole === 'Admin' || effectiveRole === 'Agent';
+      const canTelecallerOrAbove = effectiveRole === 'Admin' || effectiveRole === 'Agent' || effectiveRole === 'Telecaller';
 
-      if (results.some((r) => r.status === 'rejected')) {
+      const results = await Promise.allSettled([
+        canTelecallerOrAbove ? apiClient.getProperties({ page_size: 100 }) : Promise.resolve(null),
+        canTelecallerOrAbove ? apiClient.getSellers({ page_size: 100 }) : Promise.resolve(null),
+        canAgent ? apiClient.getLeads({ page_size: 100 }) : Promise.resolve(null),
+        canAgent ? apiClient.getFollowUps({ page_size: 100 }) : Promise.resolve(null),
+        canAgent ? apiClient.getDeals({ page_size: 100 }) : Promise.resolve(null),
+        canAgent ? apiClient.getRentals() : Promise.resolve(null),
+        apiClient.getSettings(),
+        canAdmin ? apiClient.getUsers() : Promise.resolve(null),
+        canAgent ? apiClient.getSiteVisits() : Promise.resolve(null),
+        canAdmin ? apiClient.getAdvances() : Promise.resolve(null),
+        canAdmin ? apiClient.getInvestments() : Promise.resolve(null),
+        canAgent ? apiClient.getMatches() : Promise.resolve(null),
+        apiClient.getRecentActivities(),
+        canAdmin ? apiClient.getInvestors() : Promise.resolve(null),
+        canAgent ? apiClient.getTenants() : Promise.resolve(null),
+        canAdmin ? apiClient.getExpenses() : Promise.resolve(null),
+      ]);
+      const [
+        propsRes,
+        sellersRes,
+        leadsRes,
+        followUpsRes,
+        dealsRes,
+        rentalsRes,
+        settingsRes,
+        usersRes,
+        visitsRes,
+        advancesRes,
+        investmentsRes,
+        matchesRes,
+        activitiesRes,
+        investorsRes,
+        tenantsRes,
+        expensesRes,
+      ] = results;
+
+      const hasRealFailure = results.some((r) => {
+        if (r.status !== 'rejected') return false;
+        const reason: any = r.reason;
+        if (reason?.status === 403) return false;
+        return true;
+      });
+      if (hasRealFailure) {
         notify('Failed to load some CRM data from the server. Please refresh or check your connection.', 'error');
       }
 
       setDb((prev) => {
         const next = { ...prev };
         if (propsRes.status === 'fulfilled' && propsRes.value?.items) {
-          next.properties = propsRes.value.items.map((p: any) => ({
-            ...p,
-            sellerId: p.seller_id || p.sellerId || '',
-            assignedAgentId: p.assigned_agent_id || p.assignedAgentId || '',
-            areaValue: p.area_value !== undefined ? Number(p.area_value) : p.areaValue,
-            areaUnit: p.area_unit || p.areaUnit || 'Cents',
-            expectedPrice: p.expected_price !== undefined ? Number(p.expected_price) : p.expectedPrice,
-            askingPrice: p.expected_price !== undefined ? Number(p.expected_price) : (p.askingPrice || p.expectedPrice),
-            runningCategory: p.running_category || p.runningCategory || 'Active Listing',
-            priceHistory: p.price_history || p.priceHistory || [],
-            status: p.status || 'Available',
-            listedDate: p.listed_date || p.listedDate || p.created_at,
-            addedDate: p.added_date || p.addedDate || p.created_at,
-            bedrooms: p.bedrooms,
-            bathrooms: p.bathrooms,
-          }));
+          const collectedImages: CRMDatabase['propertyImages'] = [];
+          const collectedDocs: CRMDatabase['propertyDocuments'] = [];
+          next.properties = propsRes.value.items.map((p: any) => {
+            if (Array.isArray(p.images)) {
+              for (const img of p.images) {
+                collectedImages.push({
+                  id: img.id,
+                  propertyId: img.property_id || p.id,
+                  url: img.url,
+                  caption: img.caption || '',
+                  isPrimary: Boolean(img.is_primary ?? img.isPrimary),
+                  mediaType: img.media_type || img.mediaType || 'photo',
+                  mimeType: img.mime_type || img.mimeType,
+                  created_at: img.created_at || '',
+                });
+              }
+            }
+            if (Array.isArray(p.documents)) {
+              for (const d of p.documents) {
+                collectedDocs.push({
+                  id: d.id,
+                  entityType: d.entity_type || 'Property',
+                  entityId: d.entity_id || p.id,
+                  name: d.name,
+                  docType: d.doc_type || d.docType || 'Other',
+                  fileSize: d.file_size || d.fileSize || '',
+                  uploadedAt: d.created_at || d.uploaded_at || '',
+                  notes: d.notes || '',
+                });
+              }
+            }
+            const areaVal = p.area_value !== undefined ? Number(p.area_value) : p.areaValue;
+            const areaUnit = p.area_unit || p.areaUnit || 'Cents';
+            const expectedNum = p.expected_price !== undefined ? Number(p.expected_price) : p.expectedPrice;
+            const marketNum = p.market_price !== undefined && p.market_price !== null ? Number(p.market_price) : p.marketPrice;
+            return {
+              ...p,
+              sellerId: p.seller_id || p.sellerId || '',
+              assignedAgentId: p.assigned_agent_id || p.assignedAgentId || '',
+              location: p.location || p.locality || p.panchayath || p.district || '',
+              locality: p.locality || '',
+              panchayath: p.panchayath || '',
+              district: p.district || '',
+              fullAddress: p.full_address || p.fullAddress || '',
+              googleMapsUrl: p.google_maps_url || p.googleMapsUrl || '',
+              areaValue: areaVal,
+              areaUnit,
+              areaDisplay: p.areaDisplay || (areaVal !== undefined ? `${areaVal} ${areaUnit}` : ''),
+              expectedPrice: expectedNum,
+              askingPrice: expectedNum ?? p.askingPrice,
+              marketPrice: marketNum,
+              roadConnectivity: p.road_connectivity ?? p.roadConnectivity ?? '',
+              distanceToHighway: p.distance_to_highway ?? p.distanceToHighway ?? '',
+              nearbyLandmarks: p.nearby_landmarks ?? p.nearbyLandmarks ?? '',
+              waterAvailability: p.water_availability ?? p.waterAvailability ?? '',
+              boundaryDetails: p.boundary_details ?? p.boundaryDetails ?? '',
+              otherFeatures: p.other_features ?? p.otherFeatures ?? '',
+              sellerRelationship: p.seller_relationship ?? p.sellerRelationship ?? 'Owner',
+              runningCategory: p.running_category || p.runningCategory || 'Active Listing',
+              isManaged: Boolean(p.is_managed ?? p.isManaged),
+              internalNotes: p.internal_notes ?? p.internalNotes ?? '',
+              nextFollowUpDate: p.next_follow_up_date || p.nextFollowUpDate,
+              priceHistory: p.price_history || p.priceHistory || [],
+              status: p.status || 'Available',
+              listedDate: p.listed_date || p.listedDate || p.created_at,
+              addedDate: p.added_date || p.addedDate || p.created_at,
+              bedrooms: p.bedrooms,
+              bathrooms: p.bathrooms,
+            };
+          });
+          next.propertyImages = collectedImages;
+          next.propertyDocuments = collectedDocs;
         }
         if (sellersRes.status === 'fulfilled' && sellersRes.value?.items) {
           next.sellers = sellersRes.value.items.map((s: any) => ({
             ...s,
+            address: s.address || '',
             assignedAgentId: s.assigned_agent_id || s.assignedAgentId || '',
             relationshipWithProperty: s.relationship_with_property || s.relationshipWithProperty || 'Owner',
             lastContactAt: s.last_contacted_date || s.lastContactAt || s.created_at,
@@ -252,9 +345,17 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ...l,
             assignedAgentId: l.assigned_agent_id || l.assignedAgentId || '',
             leadSource: l.lead_source || l.leadSource || 'Website',
+            preferredLocation: l.preferred_location ?? l.preferredLocation ?? '',
+            requirementDescription: l.requirement_description ?? l.requirementDescription ?? '',
             propertyType: l.property_type || l.propertyType || 'Any',
-            minBudget: l.min_budget !== undefined ? Number(l.min_budget) : l.minBudget,
-            maxBudget: l.max_budget !== undefined ? Number(l.max_budget) : l.maxBudget,
+            propertyCategory: l.property_category || l.propertyCategory || 'Any',
+            minBudget: l.min_budget !== undefined ? Number(l.min_budget) : (l.minBudget || 0),
+            maxBudget: l.max_budget !== undefined ? Number(l.max_budget) : (l.maxBudget || 0),
+            nextFollowUpDate: l.next_follow_up_date || l.nextFollowUpDate || '',
+            lastContactedDate: l.last_contacted_date || l.lastContactedDate,
+            lastContactMethod: l.last_contact_method || l.lastContactMethod,
+            lastConversationNotes: l.last_conversation_notes || l.lastConversationNotes,
+            notes: l.notes ?? '',
           }));
         }
         if (followUpsRes.status === 'fulfilled' && followUpsRes.value?.items) {
@@ -263,19 +364,29 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             assignedAgentId: f.assigned_agent_id || f.assignedAgentId || '',
             relatedType: f.related_type || f.relatedType || 'Lead',
             relatedId: f.related_id || f.relatedId || '',
+            propertyId: f.property_id || f.propertyId,
             activityType: f.activity_type || f.activityType || 'Call',
+            completedAt: f.completed_at || f.completedAt,
           }));
         }
         if (dealsRes.status === 'fulfilled' && dealsRes.value?.items) {
-          next.deals = dealsRes.value.items.map((d: any) => ({
-            ...d,
-            propertyId: d.property_id || d.propertyId || '',
-            leadId: d.lead_id || d.leadId || '',
-            sellerId: d.seller_id || d.sellerId || '',
-            assignedAgentId: d.assigned_agent_id || d.assignedAgentId || '',
-            dealType: d.deal_type || d.dealType || 'Sale',
-            finalPrice: d.final_price !== undefined ? Number(d.final_price) : d.finalPrice,
-          }));
+          next.deals = dealsRes.value.items.map((d: any) => {
+            const agreed = d.agreed_price !== undefined ? Number(d.agreed_price) : (d.final_price !== undefined ? Number(d.final_price) : (d.agreedPrice || 0));
+            return {
+              ...d,
+              propertyId: d.property_id || d.propertyId || '',
+              leadId: d.lead_id || d.leadId || '',
+              sellerId: d.seller_id || d.sellerId || '',
+              assignedAgentId: d.assigned_agent_id || d.assignedAgentId || '',
+              dealType: d.deal_type || d.dealType || 'Sale',
+              agreedPrice: agreed,
+              finalPrice: agreed,
+              commissionRate: d.commission_rate !== undefined ? Number(d.commission_rate) : (d.commissionRate || 0),
+              commissionAmount: d.commission_amount !== undefined ? Number(d.commission_amount) : (d.commissionAmount || 0),
+              dealDate: d.deal_date || d.dealDate || '',
+              closingDate: d.closing_date || d.closingDate,
+            };
+          });
         }
         if (rentalsRes.status === 'fulfilled' && Array.isArray(rentalsRes.value)) {
           next.rentalBookings = rentalsRes.value.map((r: any) => ({
@@ -290,6 +401,101 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             contractRef: r.contract_ref || r.contractRef || '',
             incomeReceived: r.income_received !== undefined ? Number(r.income_received) : r.incomeReceived,
             maintenanceNotes: r.maintenance_notes || r.maintenanceNotes || '',
+          }));
+        }
+        if (visitsRes.status === 'fulfilled' && Array.isArray(visitsRes.value)) {
+          next.siteVisits = visitsRes.value.map((v: any) => ({
+            ...v,
+            propertyId: v.property_id || v.propertyId || '',
+            leadId: v.lead_id || v.leadId || '',
+            agentId: v.agent_id || v.agentId || '',
+            scheduledDate: v.scheduled_date || v.scheduledDate || '',
+            scheduledTime: v.scheduled_time || v.scheduledTime || '',
+            meetingLocation: v.meeting_location || v.meetingLocation || '',
+            visitOutcome: v.visit_outcome || v.visitOutcome,
+          }));
+        }
+        if (advancesRes.status === 'fulfilled' && Array.isArray(advancesRes.value)) {
+          next.sellerAdvances = advancesRes.value.map((a: any) => ({
+            ...a,
+            sellerId: a.seller_id || a.sellerId || '',
+            propertyId: a.property_id || a.propertyId || '',
+            amount: a.amount !== undefined ? Number(a.amount) : 0,
+            collectionDate: a.collection_date || a.collectionDate || '',
+            paymentMethod: a.payment_method || a.paymentMethod || 'UPI',
+            transactionReference: a.transaction_reference || a.transactionReference || '',
+            refundAmount: a.refund_amount !== undefined && a.refund_amount !== null ? Number(a.refund_amount) : undefined,
+            refundDate: a.refund_date || a.refundDate,
+            adjustedDealId: a.adjusted_deal_id || a.adjustedDealId,
+            recordedBy: a.recorded_by || a.recordedBy || '',
+          }));
+        }
+        if (investmentsRes.status === 'fulfilled' && Array.isArray(investmentsRes.value)) {
+          next.investments = investmentsRes.value.map((inv: any) => ({
+            ...inv,
+            propertyId: inv.property_id || inv.propertyId || '',
+            investorId: inv.investor_id || inv.investorId || '',
+            investmentAmount: inv.investment_amount !== undefined ? Number(inv.investment_amount) : 0,
+            additionalExpenses: inv.additional_expenses !== undefined ? Number(inv.additional_expenses) : 0,
+            expectedReturn: inv.expected_return !== undefined ? Number(inv.expected_return) : 0,
+            actualReturn: inv.actual_return !== undefined ? Number(inv.actual_return) : 0,
+            investmentDate: inv.investment_date || inv.investmentDate || '',
+            durationMonths: inv.duration_months !== undefined ? Number(inv.duration_months) : 12,
+          }));
+        }
+        if (matchesRes.status === 'fulfilled' && Array.isArray(matchesRes.value)) {
+          next.propertyMatches = matchesRes.value.map((m: any) => ({
+            ...m,
+            leadId: m.lead_id || m.leadId || '',
+            propertyId: m.property_id || m.propertyId || '',
+            matchScore: m.match_score !== undefined ? Number(m.match_score) : (m.matchScore || 50),
+            matchReasons: Array.isArray(m.match_reasons)
+              ? m.match_reasons
+              : typeof m.match_reasons === 'string'
+              ? (() => {
+                  try {
+                    return JSON.parse(m.match_reasons);
+                  } catch {
+                    return [];
+                  }
+                })()
+              : [],
+            buyerInterest: m.buyer_interest || m.buyerInterest || 'Pending',
+            siteVisitScheduled: Boolean(m.site_visit_scheduled ?? m.siteVisitScheduled),
+            isShared: Boolean(m.is_shared ?? m.isShared),
+          }));
+        }
+        if (activitiesRes.status === 'fulfilled' && Array.isArray(activitiesRes.value)) {
+          next.activityLogs = activitiesRes.value.map((a: any) => ({
+            ...a,
+            entityType: a.entity_type || a.entityType || '',
+            entityId: a.entity_id || a.entityId || '',
+            actorId: a.actor_id || a.actorId || '',
+            timestamp: a.created_at || a.timestamp || '',
+          }));
+        }
+        if (investorsRes.status === 'fulfilled' && Array.isArray(investorsRes.value)) {
+          next.investors = investorsRes.value.map((inv: any) => ({
+            ...inv,
+            email: inv.email || '',
+            notes: inv.notes || '',
+          }));
+        }
+        if (tenantsRes.status === 'fulfilled' && Array.isArray(tenantsRes.value)) {
+          next.tenants = tenantsRes.value.map((t: any) => ({
+            ...t,
+            email: t.email || '',
+            idProof: t.id_proof || t.idProof || '',
+            notes: t.notes || '',
+          }));
+        }
+        if (expensesRes.status === 'fulfilled' && Array.isArray(expensesRes.value)) {
+          next.expenses = expensesRes.value.map((ex: any) => ({
+            ...ex,
+            entityType: ex.entity_type || ex.entityType || 'Rental',
+            entityId: ex.entity_id || ex.entityId || '',
+            amount: ex.amount !== undefined ? Number(ex.amount) : 0,
+            description: ex.description || '',
           }));
         }
         if (settingsRes.status === 'fulfilled' && settingsRes.value) {
@@ -313,9 +519,9 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return next;
       });
     } catch (e) {
-      console.warn('Could not refresh data from backend, using local store', e);
+      notify('Failed to load some CRM data from the server. Please refresh or check your connection.', 'error');
     }
-  }, []);
+  }, [authUser?.role, notify]);
 
   const login = useCallback(
     async (username: string, password: string) => {
@@ -323,7 +529,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAuthUser(res.user);
       setIsAuthenticated(true);
       notify(`Welcome back, ${res.user.name}!`, 'success');
-      refreshDb();
+      refreshDb(res.user.role);
       navigate({ page: 'dashboard' }, { showLoader: true });
     },
     [navigate, notify, refreshDb]

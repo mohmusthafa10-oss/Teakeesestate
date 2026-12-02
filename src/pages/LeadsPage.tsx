@@ -109,12 +109,12 @@ export const LeadsPage: React.FC = () => {
     return visibleLeads.filter((l) => {
       if (q) {
         const hit =
-          l.name.toLowerCase().includes(q) ||
-          l.code.toLowerCase().includes(q) ||
-          l.phone.includes(q) ||
+          (l.name || '').toLowerCase().includes(q) ||
+          (l.code || '').toLowerCase().includes(q) ||
+          (l.phone || '').includes(q) ||
           (l.leadSource || '').toLowerCase().includes(q) ||
-          l.preferredLocation.toLowerCase().includes(q) ||
-          l.requirementDescription.toLowerCase().includes(q);
+          (l.preferredLocation || '').toLowerCase().includes(q) ||
+          (l.requirementDescription || '').toLowerCase().includes(q);
         if (!hit) return false;
       }
       if (statusFilter !== 'All' && l.status !== statusFilter) return false;
@@ -158,30 +158,8 @@ export const LeadsPage: React.FC = () => {
       } else {
         await apiClient.createLead(payload);
       }
-      updateDb(
-        (prev) =>
-          crmService.upsertLead(prev, {
-            id: editingLead?.id,
-            name,
-            phone,
-            whatsapp: whatsapp || phone,
-            leadSource,
-            preferredLocation,
-            minBudget: Number(minBudget) || 0,
-            maxBudget: Number(maxBudget) || 0,
-            propertyType,
-            propertyCategory,
-            requirementDescription,
-            assignedAgentId,
-            status,
-            nextFollowUpDate,
-            notes,
-          }),
-        editingLead
-          ? 'Lead details updated'
-          : 'Buyer lead registered'
-      );
       await refreshDb();
+      notify(editingLead ? 'Lead details updated' : 'Buyer lead registered', 'success');
       setLeadModalOpen(false);
     } catch (err: any) {
       notify(err.message || 'Failed to save lead', 'error');
@@ -630,11 +608,8 @@ export const LeadsPage: React.FC = () => {
           if (!deletingLead) return;
           try {
             await apiClient.deleteLead(deletingLead.id);
-            updateDb(
-              (prev) => crmService.deleteLead(prev, deletingLead.id),
-              'Lead removed'
-            );
             await refreshDb();
+            notify('Lead removed', 'success');
           } catch (err: any) {
             notify(err.message || 'Failed to delete lead', 'error');
           } finally {

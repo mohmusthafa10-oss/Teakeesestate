@@ -67,7 +67,9 @@ export interface PropertyImage {
   url: string;
   caption: string;
   isPrimary: boolean;
-  created_at: string;
+  mediaType?: string;
+  mimeType?: string;
+  created_at?: string;
 }
 
 export interface PropertyDocument {
