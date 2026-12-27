@@ -182,11 +182,28 @@ def list_sellers(db: Session, page: int = 1, page_size: int = 20, search: Option
     return items, total
 
 
+def _parse_datetime_utc(val: Any) -> Optional[datetime]:
+    if val is None or isinstance(val, datetime):
+        return val
+    if isinstance(val, date):
+        return datetime(val.year, val.month, val.day, tzinfo=timezone.utc)
+    if isinstance(val, str) and val.strip():
+        s = val.strip().replace("Z", "+00:00")
+        try:
+            dt = datetime.fromisoformat(s)
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return datetime.strptime(s[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    return None
+
+
 def update_seller(db: Session, seller_id: str, data: SellerUpdate, actor_id: Optional[str] = None) -> Optional[Seller]:
     seller = get_seller(db, seller_id)
     if not seller:
         return None
     for field, val in data.model_dump(exclude_unset=True).items():
+        if field == "last_contacted_date":
+            val = _parse_datetime_utc(val)
         setattr(seller, field, val)
     db.commit()
     db.refresh(seller)
@@ -510,6 +527,8 @@ def update_advance_status(db: Session, advance_id: str, data: SellerAdvanceUpdat
     if not adv:
         return None
     for k, v in data.model_dump(exclude_unset=True).items():
+        if k == "refund_date" and isinstance(v, str) and v.strip():
+            v = date.fromisoformat(v[:10])
         setattr(adv, k, v)
     db.commit()
     db.refresh(adv)
@@ -580,6 +599,8 @@ def update_lead(db: Session, lead_id: str, data: LeadUpdate, actor_id: Optional[
     if not lead:
         return None
     for field, val in data.model_dump(exclude_unset=True).items():
+        if field == "last_contacted_date":
+            val = _parse_datetime_utc(val)
         setattr(lead, field, val)
     db.commit()
     db.refresh(lead)

@@ -9,6 +9,7 @@ from app.api.routes import (
     auth,
     dashboard,
     deals,
+    documents,
     finance,
     followups,
     leads,
@@ -29,7 +30,13 @@ from app.api.routes.admin_submissions import router as admin_submissions_router
 from app.core.config import settings
 from app.core.security import get_password_hash, validate_admin_password_strength
 from app.database.base import Base
-from app.database.session import SessionLocal, engine, validate_database_connection, get_db_diagnostic_info
+from app.database.session import (
+    SessionLocal,
+    engine,
+    get_db_diagnostic_info,
+    validate_database_connection,
+    verify_database_schema,
+)
 from app.models.models import SequenceCounter, User
 
 import logging
@@ -40,14 +47,17 @@ logger = logging.getLogger("teakees.main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Validate database connection on startup — fails fast with a clear error message
+    # 1. Validate database connection on startup — fails fast with a clear error message
     validate_database_connection()
 
-    # Ensure public and private upload directories exist safely and do not overlap
+    # 2. Verify required Alembic-managed schema exists BEFORE querying User or any CRM table
+    verify_database_schema()
+
+    # 3. Ensure public and private upload directories exist safely and do not overlap
     from app.api.routes.uploads import ensure_upload_dirs
     ensure_upload_dirs()
 
-    # Bootstrap initial admin user from environment variables if no admin exists
+    # 4. Bootstrap initial admin user from environment variables if no admin exists
     from os import getenv
     from sqlalchemy import func
     db = SessionLocal()
@@ -149,6 +159,7 @@ app.include_router(reports.router)
 app.include_router(users.router)
 app.include_router(settings_route.router)
 app.include_router(uploads.router)
+app.include_router(documents.router)
 
 # Property submission workflow routers
 app.include_router(public_router)

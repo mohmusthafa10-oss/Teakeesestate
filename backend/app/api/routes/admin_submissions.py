@@ -1,4 +1,3 @@
-import threading
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from typing import List, Optional
 from sqlalchemy.orm import Session
@@ -163,32 +162,58 @@ def reject_submission(
     _transition_status(db, sub, SubmissionStatus.REJECTED.value, current_user, f"Rejection reason: {reason}")
     return {"detail": "Submission rejected"}
 
-_conversion_lock = threading.Lock()
-
 @router.post("/{submission_id}/convert", response_model=dict)
 def convert_submission(
     submission_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.SUBMISSIONS_APPROVE.value)),
 ):
-    with _conversion_lock:
-        # Lock submission row for concurrency protection
-        sub = (
+    from decimal import Decimal
+    from app.models.models import Property, PropertyImage, PropertyPublication, Seller
+    from app.services.services import generate_sequential_code, log_activity
+
+    actor_id = current_user.id
+    actor_name = current_user.name
+    # Close the read transaction opened by get_current_user() so SQLite starts the
+    # conditional UPDATE cleanly as a write transaction without a SHARED->RESERVED deadlock.
+    db.commit()
+
+    dialect_name = db.bind.dialect.name if db.bind is not None else ""
+
+    try:
+        if dialect_name != "sqlite":
+            sub = (
+                db.query(PropertySubmission)
+                .filter(PropertySubmission.id == submission_id)
+                .with_for_update()
+                .first()
+            )
+            if not sub:
+                raise HTTPException(status_code=404, detail="Submission not found")
+            if sub.status == SubmissionStatus.CONVERTED.value:
+                raise HTTPException(status_code=400, detail="Submission has already been converted")
+            if sub.status != SubmissionStatus.APPROVED.value:
+                raise HTTPException(status_code=400, detail="Only approved submissions can be converted")
+
+        # Atomic conditional transition Approved -> Converted across workers/connections
+        claimed = (
             db.query(PropertySubmission)
-            .filter(PropertySubmission.id == submission_id)
-            .with_for_update()
-            .first()
+            .filter(
+                PropertySubmission.id == submission_id,
+                PropertySubmission.status == SubmissionStatus.APPROVED.value,
+            )
+            .update(
+                {PropertySubmission.status: SubmissionStatus.CONVERTED.value},
+                synchronize_session="fetch",
+            )
         )
-        if not sub:
-            raise HTTPException(status_code=404, detail="Submission not found")
-        if sub.status == SubmissionStatus.CONVERTED.value:
-            raise HTTPException(status_code=400, detail="Submission has already been converted")
-        if sub.status != SubmissionStatus.APPROVED.value:
+        if claimed != 1:
+            sub_check = _get_submission(db, submission_id)
+            if sub_check.status == SubmissionStatus.CONVERTED.value:
+                raise HTTPException(status_code=400, detail="Submission has already been converted")
             raise HTTPException(status_code=400, detail="Only approved submissions can be converted")
 
-        from decimal import Decimal
-        from app.models.models import Property, PropertyImage, PropertyPublication, Seller
-        from app.services.services import generate_sequential_code, log_activity
+        sub = _get_submission(db, submission_id)
 
         clean_phone = sub.phone.strip()
         # Find existing seller by phone or create a new normalized seller record
@@ -196,12 +221,7 @@ def convert_submission(
         if existing_seller:
             seller_id = existing_seller.id
         else:
-            try:
-                seller_code = generate_sequential_code(db, "SLR", pad=4, start=1001)
-            except Exception:
-                import uuid
-                seller_code = f"SLR{uuid.uuid4().hex[:4].upper()}"
-
+            seller_code = generate_sequential_code(db, "SLR", pad=4, start=1001)
             new_seller = Seller(
                 code=seller_code,
                 name=sub.seller_name.strip(),
@@ -220,15 +240,10 @@ def convert_submission(
                 new_seller.id,
                 "Created",
                 f"Seller {new_seller.code} ({new_seller.name}) created from submission {sub.reference}",
-                current_user.id,
+                actor_id,
             )
 
-        # Sequential property code
-        try:
-            prop_code = generate_sequential_code(db, "TAK", pad=3, start=1)
-        except Exception:
-            import uuid
-            prop_code = f"TAK{uuid.uuid4().hex[:4].upper()}"
+        prop_code = generate_sequential_code(db, "TAK", pad=3, start=1)
 
         area_val = Decimal(str(sub.size)) if sub.size is not None else Decimal("0")
         price_val = Decimal(str(sub.expected_price)) if sub.expected_price is not None else Decimal("0")
@@ -299,9 +314,15 @@ def convert_submission(
         )
         db.add(publication)
 
-        # Mark submission as converted
-        _transition_status(db, sub, SubmissionStatus.CONVERTED.value, current_user, f"Converted to Property {prop.code}")
-        log_activity(db, "Property", prop.id, "Converted", f"Property {prop.code} converted from submission {sub.reference}", current_user.id)
+        log_activity(
+            db,
+            "PropertySubmission",
+            sub.id,
+            f"Status: {SubmissionStatus.CONVERTED.value}",
+            f"Submission status transitioned from '{SubmissionStatus.APPROVED.value}' to '{SubmissionStatus.CONVERTED.value}' by {actor_name}. Notes: Converted to Property {prop.code}",
+            actor_id,
+        )
+        log_activity(db, "Property", prop.id, "Converted", f"Property {prop.code} converted from submission {sub.reference}", actor_id)
         db.commit()
         db.refresh(prop)
 
@@ -311,3 +332,9 @@ def convert_submission(
             "property_code": prop.code,
             "seller_id": seller_id,
         }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise

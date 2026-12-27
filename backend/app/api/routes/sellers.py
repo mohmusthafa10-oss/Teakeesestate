@@ -8,6 +8,9 @@ from app.api.deps import (
     get_current_active_user,
     require_permission,
 )
+from app.api.routes.documents import delete_entity_documents
+from app.api.routes.properties import serialize_property_for_user
+from app.api.routes.uploads import safely_remove_private_file
 from app.core.permissions import Permission
 from app.database.session import get_db
 from app.models.models import Property, Seller, User
@@ -76,7 +79,7 @@ def get_seller_properties(
     from app.services.services import calculate_days_listed
     for p in props:
         p.days_listed = calculate_days_listed(p.listed_date, p.created_at)
-    return props
+    return [serialize_property_for_user(p, current_user) for p in props]
 
 
 @router.delete("/{id}", response_model=dict)
@@ -97,8 +100,11 @@ def delete_seller_endpoint(
         )
     seller_code = seller.code
     seller_name = seller.name
+    doc_keys = delete_entity_documents(db, "Seller", id)
     db.delete(seller)
     log_activity(db, "Seller", id, "Deleted", f"Seller {seller_name} ({seller_code}) deleted", current_user.id)
     db.commit()
+    for key in doc_keys:
+        safely_remove_private_file(db, key)
     return {"detail": "Seller deleted successfully", "id": id}
 

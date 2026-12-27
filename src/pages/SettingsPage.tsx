@@ -402,36 +402,36 @@ export const SettingsPage: React.FC = () => {
                       <select
                         disabled={!isAdmin || isSelf}
                         value={u.role}
-                        onChange={(e) =>
-                          updateDb(
-                            (prev) =>
-                              crmService.upsertUser(prev, {
-                                ...u,
-                                role: e.target.value as UserRole,
-                              }),
-                            `Updated ${u.name}'s role to ${e.target.value}`
-                          )
-                        }
+                        onChange={async (e) => {
+                          const newRole = e.target.value as UserRole;
+                          try {
+                            await apiClient.updateUser(u.id, { role: newRole });
+                            await refreshDb();
+                            notify(`Updated ${u.name}'s role to ${newRole}`, 'success');
+                          } catch (err: any) {
+                            notify(err.message || 'Failed to update user role', 'error');
+                          }
+                        }}
                         className="h-7 px-2 text-[11px] border border-[#E5E4DA] rounded bg-[#FFFFFF] disabled:opacity-60"
                       >
                         <option value="Admin">Admin</option>
                         <option value="Agent">Agent</option>
+                        <option value="Telecaller">Telecaller</option>
                       </select>
                     </td>
                     <td className="py-3 px-3">
                       <button
                         type="button"
                         disabled={!isAdmin || isSelf}
-                        onClick={() =>
-                          updateDb(
-                            (prev) =>
-                              crmService.upsertUser(prev, {
-                                ...u,
-                                active: !u.active,
-                              }),
-                            `${u.name} ${u.active ? 'deactivated' : 'activated'}`
-                          )
-                        }
+                        onClick={async () => {
+                          try {
+                            await apiClient.updateUser(u.id, { active: !u.active });
+                            await refreshDb();
+                            notify(`${u.name} ${u.active ? 'deactivated' : 'activated'}`, 'success');
+                          } catch (err: any) {
+                            notify(err.message || 'Failed to update user status', 'error');
+                          }
+                        }}
                         className={`text-[11px] font-medium px-2 py-0.5 rounded border ${
                           u.active
                             ? 'bg-[#E4EBE0] text-[#064E3B] border-[#A8B9A2]/60'
@@ -492,18 +492,16 @@ export const SettingsPage: React.FC = () => {
                 {isAdmin && db.settings.propertyCategories.length > 1 && (
                   <button
                     type="button"
-                    onClick={() =>
-                      updateDb(
-                        (prev) =>
-                          crmService.updateSettings(prev, {
-                            propertyCategories:
-                              prev.settings.propertyCategories.filter(
-                                (c) => c !== cat
-                              ),
-                          }),
-                        `Removed property type ${cat}`
-                      )
-                    }
+                    onClick={async () => {
+                      const nextCats = db.settings.propertyCategories.filter((c) => c !== cat);
+                      try {
+                        await apiClient.updateSettings({ ...db.settings, propertyCategories: nextCats });
+                        await refreshDb();
+                        notify(`Removed property type ${cat}`, 'success');
+                      } catch (err: any) {
+                        notify(err.message || 'Failed to update property types', 'error');
+                      }
+                    }}
                     className="text-[11px] text-[#C96C60] hover:underline cursor-pointer"
                   >
                     Remove
@@ -523,19 +521,18 @@ export const SettingsPage: React.FC = () => {
               />
               <button
                 type="button"
-                onClick={() => {
-                  if (!newCategory.trim()) return;
-                  updateDb(
-                    (prev) =>
-                      crmService.updateSettings(prev, {
-                        propertyCategories: [
-                          ...prev.settings.propertyCategories,
-                          newCategory.trim() as PropertyType,
-                        ],
-                      }),
-                    'Property type added'
-                  );
-                  setNewCategory('');
+                onClick={async () => {
+                  const clean = newCategory.trim();
+                  if (!clean) return;
+                  const nextCats = [...db.settings.propertyCategories, clean as PropertyType];
+                  try {
+                    await apiClient.updateSettings({ ...db.settings, propertyCategories: nextCats });
+                    await refreshDb();
+                    notify('Property type added', 'success');
+                    setNewCategory('');
+                  } catch (err: any) {
+                    notify(err.message || 'Failed to add property type', 'error');
+                  }
                 }}
                 className="h-8 px-3 rounded-lg bg-[#064E3B] text-[#FFFFFF] text-xs font-medium flex items-center gap-1 cursor-pointer"
               >
@@ -567,17 +564,16 @@ export const SettingsPage: React.FC = () => {
                   {isAdmin && (db.settings.leadSources || []).length > 1 && (
                     <button
                       type="button"
-                      onClick={() =>
-                        updateDb(
-                          (prev) =>
-                            crmService.updateSettings(prev, {
-                              leadSources: prev.settings.leadSources.filter(
-                                (s) => s !== source
-                              ),
-                            }),
-                          `Removed lead source ${source}`
-                        )
-                      }
+                      onClick={async () => {
+                        const nextSources = (db.settings.leadSources || []).filter((s) => s !== source);
+                        try {
+                          await apiClient.updateSettings({ ...db.settings, leadSources: nextSources });
+                          await refreshDb();
+                          notify(`Removed lead source ${source}`, 'success');
+                        } catch (err: any) {
+                          notify(err.message || 'Failed to update lead sources', 'error');
+                        }
+                      }}
                       className="text-[11px] text-[#C96C60] hover:underline cursor-pointer"
                     >
                       Remove
@@ -598,21 +594,22 @@ export const SettingsPage: React.FC = () => {
               />
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const clean = newLeadSource.trim();
                   if (!clean) return;
                   if ((db.settings.leadSources || []).includes(clean)) {
                     notify('This lead source already exists.', 'info');
                     return;
                   }
-                  updateDb(
-                    (prev) =>
-                      crmService.updateSettings(prev, {
-                        leadSources: [...(prev.settings.leadSources || []), clean],
-                      }),
-                    `Lead source "${clean}" added`
-                  );
-                  setNewLeadSource('');
+                  const nextSources = [...(db.settings.leadSources || []), clean];
+                  try {
+                    await apiClient.updateSettings({ ...db.settings, leadSources: nextSources });
+                    await refreshDb();
+                    notify(`Lead source "${clean}" added`, 'success');
+                    setNewLeadSource('');
+                  } catch (err: any) {
+                    notify(err.message || 'Failed to add lead source', 'error');
+                  }
                 }}
                 className="h-8 px-3 rounded-lg bg-[#064E3B] text-[#FFFFFF] text-xs font-medium flex items-center gap-1 cursor-pointer"
               >

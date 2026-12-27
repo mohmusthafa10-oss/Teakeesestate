@@ -16,7 +16,15 @@ services:
     name: teakees-backend
     runtime: python
     rootDir: backend
+    # Note on migrations:
+    # - Paid Render plans (Starter and above): uncomment preDeployCommand below so migrations
+    #   run once per deploy before new instances start serving traffic.
+    # - Render Free tier: preDeployCommand is NOT supported by Render Blueprints on free plans.
+    #   Use `buildCommand: pip install -r requirements.txt && alembic upgrade head` instead,
+    #   or run `alembic upgrade head` from backend/ against the database before starting.
+    # - Do NOT put migrations in startCommand (multiple instances could migrate concurrently).
     buildCommand: pip install -r requirements.txt
+    # preDeployCommand: alembic upgrade head
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     autoDeploy: true

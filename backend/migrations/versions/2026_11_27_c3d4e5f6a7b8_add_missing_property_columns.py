@@ -18,6 +18,16 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    if op.get_context().as_sql:
+        # Offline SQL compilation mode (--sql / verify_pg_compatibility): MockConnection has no Inspector.
+        op.execute("ALTER TABLE properties ADD COLUMN IF NOT EXISTS bedrooms INTEGER;")
+        op.execute("ALTER TABLE properties ADD COLUMN IF NOT EXISTS bathrooms INTEGER;")
+        op.execute(
+            "ALTER TABLE property_images ADD COLUMN IF NOT EXISTS media_type VARCHAR(20) NOT NULL DEFAULT 'photo';"
+        )
+        op.execute("ALTER TABLE property_images ADD COLUMN IF NOT EXISTS mime_type VARCHAR(100);")
+        return
+
     conn = op.get_bind()
     inspector = sa.inspect(conn)
 

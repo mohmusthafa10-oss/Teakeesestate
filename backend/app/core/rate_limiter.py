@@ -1,4 +1,5 @@
 from collections import defaultdict
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import sqlite3
@@ -46,9 +47,18 @@ class LoginRateLimiter:
         conn.execute("PRAGMA synchronous=NORMAL;")
         return conn
 
+    @contextmanager
+    def _connection(self):
+        conn = self._get_connection()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
     def _init_db(self) -> None:
         try:
-            with self._get_connection() as conn:
+            with self._connection() as conn:
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS rate_limit_failures (
                         identifier TEXT NOT NULL,
@@ -89,7 +99,7 @@ class LoginRateLimiter:
         # 1. Check active lockout (from DB and in-memory)
         lockout_expiry: Optional[float] = None
         try:
-            with self._get_connection() as conn:
+            with self._connection() as conn:
                 row = conn.execute(
                     "SELECT expiry FROM rate_limit_lockouts WHERE identifier = ?",
                     (identifier,),
@@ -114,7 +124,7 @@ class LoginRateLimiter:
         window_cutoff = now - self.window_seconds
         recent_count = 0
         try:
-            with self._get_connection() as conn:
+            with self._connection() as conn:
                 # Purge old records periodically
                 conn.execute("DELETE FROM rate_limit_failures WHERE timestamp < ?", (now - 86400,))
                 row = conn.execute(
@@ -131,7 +141,7 @@ class LoginRateLimiter:
             new_expiry = now + self.lockout_seconds
             self.lockouts[identifier] = new_expiry
             try:
-                with self._get_connection() as conn:
+                with self._connection() as conn:
                     conn.execute(
                         "INSERT OR REPLACE INTO rate_limit_lockouts (identifier, expiry) VALUES (?, ?)",
                         (identifier, new_expiry),
@@ -149,7 +159,7 @@ class LoginRateLimiter:
         now = time.time()
         self.failure_history[identifier].append(now)
         try:
-            with self._get_connection() as conn:
+            with self._connection() as conn:
                 conn.execute(
                     "INSERT INTO rate_limit_failures (identifier, timestamp) VALUES (?, ?)",
                     (identifier, now),
@@ -161,7 +171,7 @@ class LoginRateLimiter:
         self.failure_history.pop(identifier, None)
         self.lockouts.pop(identifier, None)
         try:
-            with self._get_connection() as conn:
+            with self._connection() as conn:
                 conn.execute("DELETE FROM rate_limit_failures WHERE identifier = ?", (identifier,))
                 conn.execute("DELETE FROM rate_limit_lockouts WHERE identifier = ?", (identifier,))
         except Exception:
@@ -171,7 +181,7 @@ class LoginRateLimiter:
         self.failure_history.clear()
         self.lockouts.clear()
         try:
-            with self._get_connection() as conn:
+            with self._connection() as conn:
                 conn.execute("DELETE FROM rate_limit_failures;")
                 conn.execute("DELETE FROM rate_limit_lockouts;")
         except Exception:

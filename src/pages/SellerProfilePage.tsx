@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  FilePlus2,
   MapPin,
   MessageSquarePlus,
   Pencil,
@@ -30,9 +29,10 @@ import {
   PropertyThumbnail,
   StatusTag,
 } from '../components/common/UIPrimitives';
+import { EntityDocumentsCard } from '../components/common/EntityDocumentsCard';
 
 export const SellerProfilePage: React.FC = () => {
-  const { db, route, navigate, updateDb, notify, refreshDb } = useCRM();
+  const { db, route, navigate, updateDb, notify, currentUser, refreshDb } = useCRM();
   const currency = db.settings.currencySymbol;
   const seller = db.sellers.find((s) => s.id === route.id);
 
@@ -55,10 +55,6 @@ export const SellerProfilePage: React.FC = () => {
   const [editAddress, setEditAddress] = useState('');
   const [editRel, setEditRel] = useState<SellerRelationship>('Owner');
   const [editNotes, setEditNotes] = useState('');
-
-  const [docModalOpen, setDocModalOpen] = useState(false);
-  const [docName, setDocName] = useState('');
-  const [docType, setDocType] = useState('Seller Mandate');
 
   const ownedProperties = useMemo(
     () => (seller ? db.properties.filter((p) => p.sellerId === seller.id) : []),
@@ -441,49 +437,23 @@ export const SellerProfilePage: React.FC = () => {
           )}
         </div>
 
-        <div className="bg-[#FFFFFF] border border-[#E5E4DA] rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-[#20251F]">
-              Seller Documents ({documents.length})
-            </h2>
-            <button
-              type="button"
-              onClick={() => setDocModalOpen(true)}
-              className="text-xs font-medium text-[#064E3B] hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              <FilePlus2 className="w-3.5 h-3.5" />
-              Attach Doc
-            </button>
-          </div>
-          {documents.length === 0 ? (
-            <p className="text-xs text-[#77796F] py-3">No seller documents uploaded.</p>
-          ) : (
-            <div className="divide-y divide-[#E5E4DA]">
-              {documents.map((d) => (
-                <div key={d.id} className="py-2.5 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-medium text-[#20251F]">{d.name}</p>
-                    <p className="text-[11px] text-[#77796F]">
-                      {d.docType} · {d.fileSize} · {formatDate(d.uploadedAt)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateDb(
-                        (prev) => crmService.deleteDocument(prev, d.id),
-                        'Document removed'
-                      )
-                    }
-                    className="text-[11px] text-[#C96C60] hover:underline cursor-pointer"
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <EntityDocumentsCard
+          entityType="Seller"
+          entityId={seller.id}
+          title="Seller Documents"
+          modalTitle="Attach Seller Document"
+          categoryLabel="Category"
+          docTypes={['Seller Mandate', 'Identity KYC', 'Power of Attorney', 'Other']}
+          emptyMessage="No seller documents uploaded."
+          submitLabel="Save Document"
+          documents={documents}
+          canManage={
+            currentUser?.role === 'Admin' ||
+            (currentUser?.role === 'Agent' && seller.assignedAgentId === currentUser.id)
+          }
+          onRefresh={refreshDb}
+          notify={notify}
+        />
       </div>
 
       {/* Log Contact Activity Modal */}
@@ -495,22 +465,22 @@ export const SellerProfilePage: React.FC = () => {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!contactNotes.trim()) return;
-            updateDb(
-              (prev) =>
-                crmService.logContactActivity(prev, {
-                  relatedType: 'Seller',
-                  relatedId: seller.id,
-                  propertyId: contactPropId || undefined,
-                  contactMethod,
-                  notes: contactNotes,
-                }),
-              'Seller contact activity logged'
-            );
-            setContactNotes('');
-            setContactModalOpen(false);
+            try {
+              await apiClient.updateSeller(seller.id, {
+                last_contacted_date: new Date().toISOString(),
+                last_contact_method: contactMethod,
+                last_conversation_notes: contactNotes.trim(),
+              });
+              await refreshDb();
+              notify('Seller contact activity logged', 'success');
+              setContactNotes('');
+              setContactModalOpen(false);
+            } catch (err: any) {
+              notify(err.message || 'Failed to log seller contact activity', 'error');
+            }
           }}
           className="space-y-4"
         >
@@ -773,74 +743,6 @@ export const SellerProfilePage: React.FC = () => {
               className="px-4 py-2 text-xs font-medium rounded-lg bg-[#064E3B] text-[#FFFFFF] cursor-pointer"
             >
               Save
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Attach Doc Modal */}
-      <Modal
-        open={docModalOpen}
-        onClose={() => setDocModalOpen(false)}
-        title="Attach Seller Document"
-        maxWidthClass="max-w-md"
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!docName.trim()) return;
-            updateDb(
-              (prev) =>
-                crmService.addDocument(prev, {
-                  entityType: 'Seller',
-                  entityId: seller.id,
-                  name: docName.trim(),
-                  docType,
-                  fileSize: '950 KB',
-                }),
-              'Seller document added'
-            );
-            setDocName('');
-            setDocModalOpen(false);
-          }}
-          className="space-y-4"
-        >
-          <div>
-            <label className="block text-xs font-medium mb-1">Document Name *</label>
-            <input
-              type="text"
-              required
-              value={docName}
-              onChange={(e) => setDocName(e.target.value)}
-              placeholder="e.g. Owner_KYC_Passport.pdf"
-              className="w-full h-9 px-3 text-xs border border-[#E5E4DA] rounded-lg"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1">Category</label>
-            <select
-              value={docType}
-              onChange={(e) => setDocType(e.target.value)}
-              className="w-full h-9 px-2.5 text-xs border border-[#E5E4DA] rounded-lg"
-            >
-              <option value="Seller Mandate">Seller Mandate</option>
-              <option value="Identity KYC">Identity KYC</option>
-              <option value="Power of Attorney">Power of Attorney</option>
-            </select>
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setDocModalOpen(false)}
-              className="px-4 py-2 text-xs rounded-lg border border-[#E5E4DA] cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-[#064E3B] text-[#FFFFFF] cursor-pointer"
-            >
-              Save Document
             </button>
           </div>
         </form>

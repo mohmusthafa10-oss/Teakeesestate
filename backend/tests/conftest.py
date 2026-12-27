@@ -1,31 +1,73 @@
+import atexit
+import gc
 import os
+import shutil
 import sys
 import logging
+import tempfile
 
 logger = logging.getLogger("teakees.tests")
 
-# Ensure test environment uses SQLite test database before loading application settings
-os.environ["DATABASE_URL"] = "sqlite:///./test_crm.db"
+# Provision an isolated temporary directory per pytest session for SQLite & rate limits
+_TEST_TEMP_DIR = tempfile.mkdtemp(prefix="teakees_test_db_")
+TEST_DB_PATH = os.path.join(_TEST_TEMP_DIR, "test_crm.db")
+TEST_RATE_DB_PATH = os.path.join(_TEST_TEMP_DIR, "test_rate_limits.db")
+
+# Ensure test environment uses isolated SQLite DBs before loading application settings
+os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH}"
+os.environ["RATE_LIMIT_DB_PATH"] = TEST_RATE_DB_PATH
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["SECRET_KEY"] = "test-secret-key-for-automated-pytest-suite-32chars"
 
 from typing import Generator
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import close_all_sessions, sessionmaker
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 from app.core.security import create_access_token, get_password_hash
 from app.database.base import Base
-from app.database.session import get_db
+from app.database.session import engine as app_engine, get_db
 from app.main import app
 from app.models.models import SequenceCounter, User
 
-TEST_DB_URL = "sqlite:///./test_crm.db"
-test_engine = create_engine(TEST_DB_URL, connect_args={"check_same_thread": False})
+TEST_DB_URL = f"sqlite:///{TEST_DB_PATH}"
+test_engine = create_engine(TEST_DB_URL, connect_args={"check_same_thread": False, "timeout": 30})
+
+
+@event.listens_for(test_engine, "connect")
+def _configure_test_sqlite_pragmas(dbapi_connection, connection_record):
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+    except Exception:
+        pass
+    finally:
+        cursor.close()
+
+
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+
+def _cleanup_test_temp_dir() -> None:
+    try:
+        close_all_sessions()
+    except Exception:
+        pass
+    for eng in (test_engine, app_engine):
+        try:
+            eng.dispose()
+        except Exception:
+            pass
+    gc.collect()
+    shutil.rmtree(_TEST_TEMP_DIR, ignore_errors=True)
+
+
+atexit.register(_cleanup_test_temp_dir)
 
 @pytest.fixture(scope="session", autouse=True)
 def setup_test_db():
@@ -132,17 +174,22 @@ def setup_test_db():
         yield
     finally:
         try:
+            close_all_sessions()
             Base.metadata.drop_all(bind=test_engine)
         except Exception as exc:
             logger.warning(f"Error dropping test database tables: {exc}")
         finally:
             test_engine.dispose()
-            db_path = "./test_crm.db"
-            if os.path.exists(db_path):
-                try:
-                    os.remove(db_path)
-                except OSError as exc:
-                    logger.warning(f"Failed to remove SQLite test database file '{db_path}': {exc}")
+            app_engine.dispose()
+            gc.collect()
+            for suffix in ("", "-wal", "-shm"):
+                for p in (f"{TEST_DB_PATH}{suffix}", f"{TEST_RATE_DB_PATH}{suffix}"):
+                    if os.path.exists(p):
+                        try:
+                            os.remove(p)
+                        except OSError as exc:
+                            logger.warning(f"Failed to remove temporary SQLite artifact '{p}': {exc}")
+            shutil.rmtree(_TEST_TEMP_DIR, ignore_errors=True)
 
 @pytest.fixture
 def db_session() -> Generator:
@@ -153,15 +200,16 @@ def db_session() -> Generator:
         db.close()
 
 @pytest.fixture
-def client(db_session) -> Generator:
+def client() -> Generator:
     from app.core.rate_limiter import login_limiter
     login_limiter.reset_all()
 
     def override_get_db():
+        db = TestingSessionLocal()
         try:
-            yield db_session
+            yield db
         finally:
-            pass
+            db.close()
 
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as test_client:

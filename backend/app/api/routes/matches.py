@@ -1,5 +1,6 @@
 import json
 import uuid
+from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -53,6 +54,8 @@ def create_match_record(
         property_id=data.property_id,
         match_score=data.match_score,
         match_reasons=data.match_reasons,
+        is_shared=bool(data.is_shared),
+        shared_at=datetime.now(timezone.utc) if data.is_shared else None,
         buyer_interest=data.buyer_interest,
         outcome=data.outcome,
         notes=data.notes or "",
@@ -77,8 +80,11 @@ def update_match_record(
         prop = db.query(Property).filter(Property.id == match.property_id).first()
         if (not lead or lead.assigned_agent_id != current_user.id) and (not prop or prop.assigned_agent_id != current_user.id):
             raise HTTPException(status_code=403, detail="Access denied: Cannot update match for another agent's records")
-    for k, v in data.model_dump(exclude_unset=True).items():
+    updates = data.model_dump(exclude_unset=True)
+    for k, v in updates.items():
         setattr(match, k, v)
+    if updates.get("is_shared") and not match.shared_at:
+        match.shared_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(match)
     return match

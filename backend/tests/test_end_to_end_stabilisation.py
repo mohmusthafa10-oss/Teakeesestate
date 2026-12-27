@@ -331,7 +331,7 @@ def test_role_based_endpoint_access_matrix(client, admin_headers, agent_headers,
     - Telecaller accesses properties/sellers/settings/activities (200) and gets 403 on agent/admin routes.
     """
     admin_only_or_finance = ["/api/users", "/api/finance/advances", "/api/finance/investments", "/api/finance/investors", "/api/finance/expenses"]
-    agent_allowed = ["/api/properties", "/api/sellers", "/api/leads", "/api/followups", "/api/deals", "/api/rentals", "/api/site-visits", "/api/matches", "/api/rentals/tenants", "/api/settings", "/api/dashboard/activities"]
+    agent_allowed = ["/api/properties", "/api/sellers", "/api/leads", "/api/followups", "/api/deals", "/api/rentals", "/api/site-visits", "/api/matches", "/api/rentals/tenants", "/api/settings", "/api/dashboard/activities", "/api/documents"]
     telecaller_allowed = ["/api/properties", "/api/sellers", "/api/settings", "/api/dashboard/activities"]
 
     for ep in admin_only_or_finance + agent_allowed:
@@ -344,7 +344,7 @@ def test_role_based_endpoint_access_matrix(client, admin_headers, agent_headers,
 
     for ep in telecaller_allowed:
         assert client.get(ep, headers=telecaller_headers).status_code == 200, f"Telecaller failed on {ep}"
-    for ep in ["/api/leads", "/api/followups", "/api/deals", "/api/rentals"] + admin_only_or_finance:
+    for ep in ["/api/leads", "/api/followups", "/api/deals", "/api/rentals", "/api/documents"] + admin_only_or_finance:
         assert client.get(ep, headers=telecaller_headers).status_code == 403, f"Telecaller should be denied on {ep}"
 
 
@@ -511,3 +511,583 @@ def test_agent_deal_edit_and_reassignment_authorization(client, admin_headers, a
     )
     assert reassign_ok.status_code == 200, reassign_ok.text
     assert reassign_ok.json()["assigned_agent_id"] == "test-agent-2"
+
+
+def test_matches_advances_contact_logging_and_user_update_persistence(client, admin_headers, agent_headers, agent2_headers):
+    """
+    Verify newly wired persistence workflows:
+    - PropertyMatch create with is_shared, update interest/outcome, and Agent2 403 RBAC.
+    - SellerAdvance create with string collection_date, invalid seller 400, refund_date string update, Agent 403.
+    - Seller & Lead Log Contact Activity (ISO last_contacted_date DateTime parsing + persistence).
+    - User role & active toggle persistence via PUT /api/users/{id}, non-Admin 403.
+    """
+    unique = uuid.uuid4().hex[:6]
+
+    seller = client.post(
+        "/api/sellers",
+        headers=admin_headers,
+        json={"name": f"Sync Seller {unique}", "phone": f"+9186{unique}", "assigned_agent_id": "test-agent-1"},
+    ).json()
+    prop = client.post(
+        "/api/properties",
+        headers=admin_headers,
+        json={
+            "title": f"Sync Prop {unique}",
+            "type": "Villa",
+            "category": "Residential",
+            "district": "Wayanad",
+            "panchayath": "Kalpetta",
+            "locality": "Town",
+            "area_value": 12,
+            "area_unit": "Cents",
+            "expected_price": 4500000,
+            "description": "Property for match & advance test",
+            "seller_id": seller["id"],
+            "assigned_agent_id": "test-agent-1",
+        },
+    ).json()
+    lead = client.post(
+        "/api/leads",
+        headers=admin_headers,
+        json={"name": f"Sync Lead {unique}", "phone": f"+9185{unique}", "assigned_agent_id": "test-agent-1"},
+    ).json()
+
+    # 1. Matches create/update & RBAC
+    m_resp = client.post(
+        "/api/matches",
+        headers=agent_headers,
+        json={
+            "lead_id": lead["id"],
+            "property_id": prop["id"],
+            "match_score": 88,
+            "match_reasons": '["Location matches", "Within budget"]',
+            "is_shared": True,
+            "buyer_interest": "High",
+            "outcome": "Shortlisted",
+        },
+    )
+    assert m_resp.status_code == 201, m_resp.text
+    m_id = m_resp.json()["id"]
+    assert m_resp.json()["is_shared"] is True
+    assert m_resp.json()["shared_at"] is not None
+
+    assert client.put(f"/api/matches/{m_id}", headers=agent2_headers, json={"outcome": "Declined"}).status_code == 403
+    m_upd = client.put(f"/api/matches/{m_id}", headers=agent_headers, json={"buyer_interest": "High", "outcome": "Site Visit Done"})
+    assert m_upd.status_code == 200
+    assert m_upd.json()["outcome"] == "Site Visit Done"
+
+    # 2. Seller Advances create/update & RBAC
+    bad_adv = client.post(
+        "/api/finance/advances",
+        headers=admin_headers,
+        json={"seller_id": "missing-seller", "amount": 10000, "collection_date": "2026-12-01"},
+    )
+    assert bad_adv.status_code == 400
+
+    assert client.post(
+        "/api/finance/advances",
+        headers=agent_headers,
+        json={"seller_id": seller["id"], "property_id": prop["id"], "amount": 50000, "collection_date": "2026-12-01"},
+    ).status_code == 403
+
+    adv_resp = client.post(
+        "/api/finance/advances",
+        headers=admin_headers,
+        json={"seller_id": seller["id"], "property_id": prop["id"], "amount": 50000, "collection_date": "2026-12-01", "payment_method": "UPI"},
+    )
+    assert adv_resp.status_code == 201, adv_resp.text
+    adv_id = adv_resp.json()["id"]
+
+    adv_upd = client.put(
+        f"/api/finance/advances/{adv_id}",
+        headers=admin_headers,
+        json={"status": "Refunded", "refund_amount": 50000, "refund_date": "2026-12-02", "remarks": "Deal cancelled"},
+    )
+    assert adv_upd.status_code == 200, adv_upd.text
+    assert adv_upd.json()["status"] == "Refunded"
+
+    # 3. Seller & Lead Contact Activity DateTime ISO parsing
+    s_contact = client.put(
+        f"/api/sellers/{seller['id']}",
+        headers=agent_headers,
+        json={
+            "last_contacted_date": "2026-12-02T14:30:00.000Z",
+            "last_contact_method": "Phone",
+            "last_conversation_notes": "Confirmed key handover",
+        },
+    )
+    assert s_contact.status_code == 200, s_contact.text
+    assert s_contact.json()["last_contact_method"] == "Phone"
+
+    l_contact = client.put(
+        f"/api/leads/{lead['id']}",
+        headers=agent_headers,
+        json={
+            "last_contacted_date": "2026-12-02T15:00:00.000Z",
+            "last_contact_method": "WhatsApp",
+            "last_conversation_notes": "Sent floorplan",
+        },
+    )
+    assert l_contact.status_code == 200, l_contact.text
+    assert l_contact.json()["last_contact_method"] == "WhatsApp"
+
+    # 4. User role/active update (Admin allowed, Agent denied)
+    u_created = client.post(
+        "/api/users",
+        headers=admin_headers,
+        json={
+            "name": f"Staff {unique}",
+            "email": f"staff_{unique}@test.com",
+            "phone": "+919000011111",
+            "password": "StrongStaffPassword123!",
+            "role": "Agent",
+            "designation": "Advisor",
+        },
+    )
+    assert u_created.status_code == 201, u_created.text
+    uid = u_created.json()["id"]
+
+    assert client.put(f"/api/users/{uid}", headers=agent_headers, json={"role": "Admin"}).status_code == 403
+
+    u_upd = client.put(f"/api/users/{uid}", headers=admin_headers, json={"role": "Telecaller", "active": False})
+    assert u_upd.status_code == 200, u_upd.text
+    assert u_upd.json()["role"] == "Telecaller"
+    assert u_upd.json()["active"] is False
+
+
+def _make_pdf_bytes() -> bytes:
+    return (
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\n"
+        b"%%EOF\n"
+    )
+
+
+def test_property_and_seller_documents_validation_privacy_rbac_and_deletion(
+    client, db_session, admin_headers, agent_headers, agent2_headers, telecaller_headers
+):
+    """
+    End-to-end verification for PropertyDocument persistence & security:
+    - Rejects disallowed extensions, videos, spoofed MIME types, and >5 MiB files cleanly (no disk leak).
+    - Enforces Admin & assigned-Agent permissions; denies Telecaller, unassigned Agent, and Agent 2 (403).
+    - Stores files exclusively in PRIVATE_UPLOAD_DIR and never exposes them on public routes even if published.
+    - Persists Property & Seller document metadata (including integer file_size) and relationships in DB.
+    - Safely handles reassignment and deletion of both DB record and disk file (plus missing-file cleanup).
+    """
+    unique = uuid.uuid4().hex[:6]
+
+    # Create Seller & Property assigned to Agent 1, plus an unassigned Property
+    seller1 = client.post(
+        "/api/sellers",
+        headers=admin_headers,
+        json={"name": f"Doc Seller {unique}", "phone": f"+9177{unique}", "assigned_agent_id": "test-agent-1"},
+    ).json()
+    prop1 = client.post(
+        "/api/properties",
+        headers=admin_headers,
+        json={
+            "title": f"Doc Property {unique}",
+            "type": "Villa",
+            "category": "Residential",
+            "district": "Wayanad",
+            "panchayath": "Kalpetta",
+            "locality": "Town",
+            "area_value": 15,
+            "area_unit": "Cents",
+            "expected_price": 5500000,
+            "description": "Property for document security test",
+            "seller_id": seller1["id"],
+            "assigned_agent_id": "test-agent-1",
+        },
+    ).json()
+    unassigned_prop = client.post(
+        "/api/properties",
+        headers=admin_headers,
+        json={
+            "title": f"Unassigned Doc Prop {unique}",
+            "type": "Land",
+            "category": "Residential",
+            "district": "Wayanad",
+            "panchayath": "Vythiri",
+            "locality": "Chundale",
+            "area_value": 20,
+            "area_unit": "Cents",
+            "expected_price": 2200000,
+            "description": "Unassigned property",
+            "seller_id": seller1["id"],
+        },
+    ).json()
+    # Explicitly clear assigned_agent_id on unassigned_prop (default actor fallback was admin)
+    from app.models.models import Property as PropertyModel
+    db_unassigned = db_session.query(PropertyModel).filter(PropertyModel.id == unassigned_prop["id"]).first()
+    db_unassigned.assigned_agent_id = None
+    db_session.commit()
+
+    # 1. File validation failures leave zero files on disk
+    bad_ext = client.post(
+        "/api/documents",
+        headers=admin_headers,
+        data={"entity_type": "Property", "entity_id": prop1["id"], "doc_type": "Title Deed"},
+        files={"file": ("notes.txt", io.BytesIO(b"plain text"), "text/plain")},
+    )
+    assert bad_ext.status_code == 400
+
+    bad_mime = client.post(
+        "/api/documents",
+        headers=admin_headers,
+        data={"entity_type": "Property", "entity_id": prop1["id"], "doc_type": "Title Deed"},
+        files={"file": (f"spoof_{unique}.pdf", io.BytesIO(b"not a real pdf binary"), "application/pdf")},
+    )
+    assert bad_mime.status_code == 400
+
+    oversized = b"%PDF-1.4\n" + (b"0" * (5 * 1024 * 1024 + 32))
+    too_big = client.post(
+        "/api/documents",
+        headers=admin_headers,
+        data={"entity_type": "Property", "entity_id": prop1["id"], "doc_type": "Title Deed"},
+        files={"file": (f"huge_{unique}.pdf", io.BytesIO(oversized), "application/pdf")},
+    )
+    assert too_big.status_code == 400
+
+    for d_path in (settings.PUBLIC_UPLOAD_DIR, settings.PRIVATE_UPLOAD_DIR):
+        assert not any(unique in fn for fn in os.listdir(d_path)), f"Rejected document leaked to {d_path}"
+
+    # 2. Assigned Agent 1 uploads private PDF to Property & PNG KYC to Seller
+    pdf_bytes = _make_pdf_bytes()
+    prop_doc_res = client.post(
+        "/api/documents",
+        headers=agent_headers,
+        data={
+            "entity_type": "Property",
+            "entity_id": prop1["id"],
+            "doc_type": "Title Deed",
+            "display_name": "Original Title Deed",
+            "notes": "Verified original",
+        },
+        files={"file": ("deed_scan.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+    )
+    assert prop_doc_res.status_code == 201, prop_doc_res.text
+    prop_doc = prop_doc_res.json()
+    prop_doc_id = prop_doc["id"]
+    prop_storage_key = prop_doc["name"]
+    assert prop_doc["display_name"] == "Original_Title_Deed.pdf"
+    assert prop_doc["file_size"] == len(pdf_bytes)
+    assert prop_doc["notes"] == "Verified original"
+    assert prop_doc["download_url"] == f"/api/documents/{prop_doc_id}/download"
+
+    png_bytes = _make_png_bytes()
+    seller_doc_res = client.post(
+        "/api/documents",
+        headers=agent_headers,
+        data={
+            "entity_type": "Seller",
+            "entity_id": seller1["id"],
+            "doc_type": "Identity KYC",
+            "display_name": "Owner KYC Card",
+        },
+        files={"file": ("owner_kyc.png", io.BytesIO(png_bytes), "image/png")},
+    )
+    assert seller_doc_res.status_code == 201, seller_doc_res.text
+    seller_doc = seller_doc_res.json()
+    seller_doc_id = seller_doc["id"]
+    seller_storage_key = seller_doc["name"]
+
+    # Stored strictly in PRIVATE_UPLOAD_DIR, never PUBLIC_UPLOAD_DIR
+    assert os.path.isfile(os.path.join(settings.PRIVATE_UPLOAD_DIR, prop_storage_key))
+    assert os.path.isfile(os.path.join(settings.PRIVATE_UPLOAD_DIR, seller_storage_key))
+    assert not os.path.exists(os.path.join(settings.PUBLIC_UPLOAD_DIR, prop_storage_key))
+    assert not os.path.exists(os.path.join(settings.PUBLIC_UPLOAD_DIR, seller_storage_key))
+
+    # 3. Never exposed publicly even after property publication
+    assert client.post(f"/api/properties/{prop1['id']}/publish", headers=admin_headers).status_code == 200
+    assert client.get(f"/uploads/{prop_storage_key}").status_code == 404
+    assert client.get(f"/api/uploads/public/{prop_storage_key}").status_code == 404
+    assert client.get(f"/uploads/{prop_storage_key}", headers=admin_headers).status_code == 404
+    assert client.get(f"/api/documents/{prop_doc_id}/download").status_code == 401
+    assert client.get(f"/api/documents/{seller_doc_id}/download").status_code == 401
+
+    # 4. Relationship hydration & list scoping
+    fetched_prop = client.get(f"/api/properties/{prop1['id']}", headers=agent_headers)
+    assert fetched_prop.status_code == 200
+    assert any(d["id"] == prop_doc_id for d in fetched_prop.json()["documents"])
+
+    agent1_list = client.get("/api/documents", headers=agent_headers).json()
+    assert {prop_doc_id, seller_doc_id}.issubset({d["id"] for d in agent1_list})
+
+    agent2_list = client.get("/api/documents", headers=agent2_headers).json()
+    assert prop_doc_id not in {d["id"] for d in agent2_list}
+    assert seller_doc_id not in {d["id"] for d in agent2_list}
+
+    # 5. RBAC enforcement: Agent 2, Telecaller, and unassigned property blocked (403)
+    assert client.post(
+        "/api/documents",
+        headers=agent2_headers,
+        data={"entity_type": "Property", "entity_id": prop1["id"], "doc_type": "Other"},
+        files={"file": ("hack.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+    ).status_code == 403
+    assert client.post(
+        "/api/documents",
+        headers=telecaller_headers,
+        data={"entity_type": "Property", "entity_id": prop1["id"], "doc_type": "Other"},
+        files={"file": ("tc.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+    ).status_code == 403
+    assert client.post(
+        "/api/documents",
+        headers=agent_headers,
+        data={"entity_type": "Property", "entity_id": unassigned_prop["id"], "doc_type": "Other"},
+        files={"file": ("unassigned.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+    ).status_code == 403
+
+    assert client.get(f"/api/documents?entity_type=Property&entity_id={prop1['id']}", headers=agent2_headers).status_code == 403
+    assert client.get(f"/api/documents/{prop_doc_id}/download", headers=agent2_headers).status_code == 403
+    assert client.get(f"/api/documents/{seller_doc_id}/download", headers=agent2_headers).status_code == 403
+    assert client.get(f"/api/documents/{prop_doc_id}/download", headers=telecaller_headers).status_code == 403
+    assert client.get(f"/api/uploads/private/{prop_storage_key}", headers=telecaller_headers).status_code == 403
+    assert client.delete(f"/api/documents/{prop_doc_id}", headers=agent2_headers).status_code == 403
+    assert client.delete(f"/api/documents/{prop_doc_id}", headers=telecaller_headers).status_code == 403
+
+    # Assigned Agent 1 and Admin CAN download exact file bytes
+    dl_agent1 = client.get(f"/api/documents/{prop_doc_id}/download", headers=agent_headers)
+    assert dl_agent1.status_code == 200
+    assert dl_agent1.content == pdf_bytes
+    dl_admin = client.get(f"/api/documents/{seller_doc_id}/download", headers=admin_headers)
+    assert dl_admin.status_code == 200
+    assert dl_admin.content == png_bytes
+
+    # 6. Dynamic property reassignment updates document authorization immediately
+    assert client.patch(
+        f"/api/properties/{prop1['id']}/assign",
+        headers=admin_headers,
+        json={"assigned_agent_id": "test-agent-2"},
+    ).status_code == 200
+    assert client.get(f"/api/documents/{prop_doc_id}/download", headers=agent_headers).status_code == 403
+    assert client.get(f"/api/documents/{prop_doc_id}/download", headers=agent2_headers).status_code == 200
+
+    # 7. Safe deletion removes DB record and physical file on disk
+    del_prop_doc = client.delete(f"/api/documents/{prop_doc_id}", headers=agent2_headers)
+    assert del_prop_doc.status_code == 200
+    assert del_prop_doc.json()["file_deleted"] is True
+    assert not os.path.exists(os.path.join(settings.PRIVATE_UPLOAD_DIR, prop_storage_key))
+    assert client.get(f"/api/documents/{prop_doc_id}/download", headers=admin_headers).status_code == 404
+
+    # Deletion also handles missing physical file gracefully (e.g. ephemeral storage reset)
+    os.remove(os.path.join(settings.PRIVATE_UPLOAD_DIR, seller_storage_key))
+    del_seller_doc = client.delete(f"/api/documents/{seller_doc_id}", headers=admin_headers)
+    assert del_seller_doc.status_code == 200
+    assert del_seller_doc.json()["file_deleted"] is False
+    assert client.get(f"/api/documents/{seller_doc_id}/download", headers=admin_headers).status_code == 404
+
+
+def test_database_environment_isolation_guards():
+    """
+    Verify DB environment safety guards:
+    - Production refuses SQLite URLs.
+    - Development and testing refuse remote/production PostgreSQL hosts by default.
+    - Development allows local SQLite and localhost PostgreSQL.
+    """
+    import pytest
+    from pydantic import ValidationError
+    from app.core.config import Settings, assert_safe_database_target
+
+    # Production + SQLite -> blocked
+    with pytest.raises(RuntimeError, match="PostgreSQL is required in production"):
+        assert_safe_database_target("sqlite:///./teakees_crm.db", "production")
+    with pytest.raises(ValidationError):
+        Settings(
+            ENVIRONMENT="production",
+            SECRET_KEY="x" * 40,
+            DATABASE_URL="sqlite:///./teakees_crm.db",
+        )
+
+    # Development / Testing + remote Render host -> blocked
+    remote_pg = "postgresql://user:pass@dpg-example.oregon-postgres.render.com:5432/teakeesestate_db"
+    with pytest.raises(RuntimeError, match="FATAL ISOLATION GUARD"):
+        assert_safe_database_target(remote_pg, "development")
+    with pytest.raises(RuntimeError, match="FATAL ISOLATION GUARD"):
+        assert_safe_database_target(remote_pg, "testing", allow_remote_dev=True)
+    with pytest.raises(ValidationError):
+        Settings(
+            ENVIRONMENT="development",
+            DATABASE_URL=remote_pg,
+        )
+
+    # Local dev/test targets succeed cleanly
+    assert_safe_database_target("sqlite:///./teakees_crm.db", "development")
+    assert_safe_database_target("postgresql+psycopg2://postgres:pass@localhost:5432/teakees_crm", "development")
+    assert_safe_database_target(remote_pg, "production")
+
+
+def test_documents_metadata_isolation_empty_video_rollback_and_shared_references(
+    client, db_session, admin_headers, agent_headers, agent2_headers, telecaller_headers, monkeypatch
+):
+    """
+    Verify remaining PropertyDocument security & edge cases:
+    - Empty (0-byte) and video (.mp4) uploads to /api/documents are rejected with no disk file left.
+    - Telecaller and unassigned Agent receive empty documents arrays on /api/properties and /api/properties/map.
+    - Simulated DB commit failure cleans up newly written private files on disk.
+    - Deleting one PropertyDocument sharing a storage_key does NOT unlink the file while another record references it;
+      deleting the final reference removes the file cleanly.
+    """
+    import pytest
+    from app.models.models import PropertyDocument as PropertyDocumentModel
+
+    unique = uuid.uuid4().hex[:6]
+    seller = client.post(
+        "/api/sellers",
+        headers=admin_headers,
+        json={"name": f"Edge Seller {unique}", "phone": f"+9176{unique}", "assigned_agent_id": "test-agent-1"},
+    ).json()
+    prop = client.post(
+        "/api/properties",
+        headers=admin_headers,
+        json={
+            "title": f"Edge Prop {unique}",
+            "type": "House",
+            "category": "Residential",
+            "district": "Wayanad",
+            "panchayath": "Kalpetta",
+            "locality": "Town",
+            "area_value": 10,
+            "area_unit": "Cents",
+            "expected_price": 4200000,
+            "description": "Edge security test property",
+            "seller_id": seller["id"],
+            "assigned_agent_id": "test-agent-1",
+            "latitude": 11.61,
+            "longitude": 76.08,
+        },
+    ).json()
+
+    # 1. Empty 0-byte upload & video (.mp4) rejected cleanly
+    empty_res = client.post(
+        "/api/documents",
+        headers=agent_headers,
+        data={"entity_type": "Property", "entity_id": prop["id"], "doc_type": "Other"},
+        files={"file": (f"empty_{unique}.pdf", io.BytesIO(b""), "application/pdf")},
+    )
+    assert empty_res.status_code == 400
+
+    mp4_res = client.post(
+        "/api/documents",
+        headers=agent_headers,
+        data={"entity_type": "Property", "entity_id": prop["id"], "doc_type": "Other"},
+        files={"file": (f"clip_{unique}.mp4", io.BytesIO(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 32), "video/mp4")},
+    )
+    assert mp4_res.status_code == 400
+    assert not any(unique in fn for fn in os.listdir(settings.PRIVATE_UPLOAD_DIR))
+
+    # 2. Upload valid document via assigned Agent 1
+    pdf_bytes = _make_pdf_bytes()
+    doc_resp = client.post(
+        "/api/documents",
+        headers=agent_headers,
+        data={
+            "entity_type": "Property",
+            "entity_id": prop["id"],
+            "doc_type": "Title Deed",
+            "display_name": f"Secret Deed {unique}",
+        },
+        files={"file": ("deed.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+    )
+    assert doc_resp.status_code == 201, doc_resp.text
+    doc_id = doc_resp.json()["id"]
+    storage_key = doc_resp.json()["name"]
+
+    # 3. Telecaller and unassigned Agent2 must NOT see document metadata on property endpoints or /map
+    tc_prop = client.get(f"/api/properties/{prop['id']}", headers=telecaller_headers)
+    assert tc_prop.status_code == 200
+    assert tc_prop.json()["documents"] == []
+
+    tc_list = client.get("/api/properties?page_size=100", headers=telecaller_headers).json()["items"]
+    tc_match = next(p for p in tc_list if p["id"] == prop["id"])
+    assert tc_match["documents"] == []
+
+    map_agent2 = client.get("/api/properties/map", headers=agent2_headers).json()
+    map_match_a2 = next(p for p in map_agent2 if p["id"] == prop["id"])
+    assert map_match_a2["documents"] == []
+
+    map_agent1 = client.get("/api/properties/map", headers=agent_headers).json()
+    map_match_a1 = next(p for p in map_agent1 if p["id"] == prop["id"])
+    assert len(map_match_a1["documents"]) == 1
+
+    # 4. Simulated DB commit error cleans up newly written file on disk
+    from sqlalchemy.orm import Session as OrmSession
+
+    before_files = set(os.listdir(settings.PRIVATE_UPLOAD_DIR))
+
+    def failing_commit(self):
+        raise RuntimeError("Simulated commit failure")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(OrmSession, "commit", failing_commit)
+        with pytest.raises(RuntimeError, match="Simulated commit failure"):
+            client.post(
+                "/api/documents",
+                headers=agent_headers,
+                data={
+                    "entity_type": "Property",
+                    "entity_id": prop["id"],
+                    "doc_type": "Tax Receipt",
+                    "display_name": f"Rollback Tax {unique}",
+                },
+                files={"file": ("tax.pdf", io.BytesIO(pdf_bytes), "application/pdf")},
+            )
+    assert set(os.listdir(settings.PRIVATE_UPLOAD_DIR)) == before_files
+
+    # 5. Shared file reference protection: attach second DB record pointing to same storage_key
+    shared_doc = PropertyDocumentModel(
+        id=f"shared-doc-{unique}",
+        entity_type="Seller",
+        entity_id=seller["id"],
+        name=storage_key,
+        doc_type="Seller Mandate",
+        file_size=len(pdf_bytes),
+    )
+    db_session.add(shared_doc)
+    db_session.commit()
+
+    priv_path = os.path.join(settings.PRIVATE_UPLOAD_DIR, storage_key)
+    del_first = client.delete(f"/api/documents/{doc_id}", headers=admin_headers)
+    assert del_first.status_code == 200
+    assert del_first.json()["file_deleted"] is False
+    assert os.path.exists(priv_path), "Shared private file must stay on disk while another DB record references it"
+
+    del_second = client.delete(f"/api/documents/{shared_doc.id}", headers=admin_headers)
+    assert del_second.status_code == 200
+    assert del_second.json()["file_deleted"] is True
+    assert not os.path.exists(priv_path), "Private file must be unlinked once last reference is removed"
+
+
+def test_verify_database_schema_fails_before_migration_and_passes_after_alembic_head(tmp_path, monkeypatch):
+    """
+    Verify startup schema check refuses an unmigrated empty database with an actionable
+    error pointing to `alembic upgrade head`, and passes after running Alembic migrations.
+    """
+    import pytest
+    from alembic import command
+    from alembic.config import Config
+    from pathlib import Path
+    from sqlalchemy import create_engine, inspect
+    from app.database.session import verify_database_schema
+
+    empty_db = tmp_path / "empty_migration_test.db"
+    test_eng = create_engine(f"sqlite:///{empty_db}")
+    try:
+        with pytest.raises(RuntimeError, match="alembic upgrade head"):
+            verify_database_schema(target_engine=test_eng, require_alembic_version=True)
+
+        backend_root = Path(__file__).resolve().parents[1]
+        cfg = Config(str(backend_root / "alembic.ini"))
+        cfg.set_main_option("script_location", str(backend_root / "migrations"))
+        monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{empty_db}")
+        command.upgrade(cfg, "head")
+
+        assert verify_database_schema(target_engine=test_eng, require_alembic_version=True) is True
+        tables = set(inspect(test_eng).get_table_names())
+        assert "users" in tables
+        assert "alembic_version" in tables
+        assert "properties" in tables
+        assert "sellers" in tables
+    finally:
+        test_eng.dispose()

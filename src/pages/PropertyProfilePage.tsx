@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
-  FilePlus2,
   Globe,
   Handshake,
   History,
@@ -45,6 +44,7 @@ import {
   Modal,
   StatusTag,
 } from '../components/common/UIPrimitives';
+import { EntityDocumentsCard } from '../components/common/EntityDocumentsCard';
 import { EditPropertyForm } from './PropertiesPage';
 import { getPropertyCoords } from '../utils/geo';
 
@@ -59,7 +59,6 @@ export const PropertyProfilePage: React.FC = () => {
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
-  const [docModalOpen, setDocModalOpen] = useState(false);
   const [visitModalOpen, setVisitModalOpen] = useState(false);
   const [followUpModalOpen, setFollowUpModalOpen] = useState(false);
 
@@ -112,10 +111,6 @@ export const PropertyProfilePage: React.FC = () => {
   // Add photo state
   const [newPhotoUrl, setNewPhotoUrl] = useState('');
   const [newPhotoCaption, setNewPhotoCaption] = useState('');
-
-  // Add doc state
-  const [docName, setDocName] = useState('');
-  const [docType, setDocType] = useState('Title Deed');
 
   // Schedule visit state
   const [visitLeadId, setVisitLeadId] = useState('');
@@ -250,24 +245,33 @@ export const PropertyProfilePage: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
-  const handleConnectLeads = () => {
+  const handleConnectLeads = async () => {
     if (selectedLeadIds.length === 0) return;
     const items = selectedLeadIds
       .map((leadId) => suggestedLeadMatches.find((s) => s.lead.id === leadId))
-      .filter(Boolean)
-      .map((match) => ({
-        leadId: match!.lead.id,
-        propertyId: property.id,
-        matchScore: match!.score,
-        matchReasons: match!.reasons,
-        markShared: true,
-      }));
-    updateDb(
-      (prev) => crmService.connectMatches(prev, items),
-      `Connected ${items.length} interested buyer lead(s)`
-    );
-    setSelectedLeadIds([]);
-    setMatchModalOpen(false);
+      .filter(Boolean);
+    if (items.length === 0) return;
+    try {
+      await Promise.all(
+        items.map((match) =>
+          apiClient.createMatch({
+            lead_id: match!.lead.id,
+            property_id: property.id,
+            match_score: match!.score,
+            match_reasons: JSON.stringify(match!.reasons || []),
+            is_shared: true,
+            buyer_interest: 'Pending',
+            outcome: 'Open',
+          })
+        )
+      );
+      await refreshDb();
+      notify(`Connected ${items.length} interested buyer lead(s)`, 'success');
+      setSelectedLeadIds([]);
+      setMatchModalOpen(false);
+    } catch (err: any) {
+      notify(err.message || 'Failed to connect leads', 'error');
+    }
   };
 
   const totalAdvanceCollected = propertyAdvances.reduce((s, a) => s + a.amount, 0);
@@ -343,14 +347,8 @@ export const PropertyProfilePage: React.FC = () => {
                 const newStatus = e.target.value as PropertyStatus;
                 try {
                   await apiClient.updateProperty(property.id, { status: newStatus });
-                  updateDb(
-                    (prev) =>
-                      crmService.updateProperty(prev, property.id, {
-                        status: newStatus,
-                      }),
-                    `Status updated to ${newStatus}`
-                  );
                   await refreshDb();
+                  notify(`Status updated to ${newStatus}`, 'success');
                 } catch (err: any) {
                   notify(err.message || 'Failed to update status', 'error');
                 }
@@ -675,49 +673,23 @@ export const PropertyProfilePage: React.FC = () => {
         </div>
 
         {/* Documents */}
-        <div className="lg:col-span-4 bg-[#FFFFFF] border border-[#E5E4DA] rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-[#20251F]">
-              Documents ({documents.length})
-            </h2>
-            <button
-              type="button"
-              onClick={() => setDocModalOpen(true)}
-              className="text-xs font-medium text-[#064E3B] hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              <FilePlus2 className="w-3.5 h-3.5" />
-              Add Doc
-            </button>
-          </div>
-          {documents.length === 0 ? (
-            <p className="text-xs text-[#77796F] py-4">No property documents attached.</p>
-          ) : (
-            <div className="divide-y divide-[#E5E4DA]">
-              {documents.map((d) => (
-                <div key={d.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <p className="font-medium text-[#20251F] truncate">{d.name}</p>
-                    <p className="text-[11px] text-[#77796F]">
-                      {d.docType} · {d.fileSize} · {formatDate(d.uploadedAt)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateDb(
-                        (prev) => crmService.deleteDocument(prev, d.id),
-                        'Document removed'
-                      )
-                    }
-                    className="text-[11px] text-[#C96C60] hover:underline shrink-0 cursor-pointer"
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <EntityDocumentsCard
+          className="lg:col-span-4"
+          entityType="Property"
+          entityId={property.id}
+          title="Documents"
+          modalTitle="Attach Property Document"
+          docTypes={['Title Deed', 'Survey Sketch', 'Tax Receipt', 'Building Permit', 'Other']}
+          emptyMessage="No property documents attached."
+          submitLabel="Attach Document"
+          documents={documents}
+          canManage={
+            currentUser?.role === 'Admin' ||
+            (currentUser?.role === 'Agent' && property.assignedAgentId === currentUser.id)
+          }
+          onRefresh={refreshDb}
+          notify={notify}
+        />
       </div>
 
       {/* Price Update History & Seller Advance Collection */}
@@ -960,15 +932,15 @@ export const PropertyProfilePage: React.FC = () => {
                       <td className="py-3 px-3">
                         <select
                           value={m.buyerInterest}
-                          onChange={(e) =>
-                            updateDb(
-                              (prev) =>
-                                crmService.updateMatch(prev, m.id, {
-                                  buyerInterest: e.target.value as any,
-                                }),
-                              'Interest updated'
-                            )
-                          }
+                          onChange={async (e) => {
+                            try {
+                              await apiClient.updateMatch(m.id, { buyer_interest: e.target.value });
+                              await refreshDb();
+                              notify('Interest updated', 'success');
+                            } catch (err: any) {
+                              notify(err.message || 'Failed to update interest', 'error');
+                            }
+                          }}
                           className="h-7 px-2 text-[11px] border border-[#E5E4DA] rounded bg-[#FFFFFF]"
                         >
                           <option value="Pending">Pending</option>
@@ -981,15 +953,15 @@ export const PropertyProfilePage: React.FC = () => {
                       <td className="py-3 px-3">
                         <select
                           value={m.outcome}
-                          onChange={(e) =>
-                            updateDb(
-                              (prev) =>
-                                crmService.updateMatch(prev, m.id, {
-                                  outcome: e.target.value as any,
-                                }),
-                              'Match outcome updated'
-                            )
-                          }
+                          onChange={async (e) => {
+                            try {
+                              await apiClient.updateMatch(m.id, { outcome: e.target.value });
+                              await refreshDb();
+                              notify('Match outcome updated', 'success');
+                            } catch (err: any) {
+                              notify(err.message || 'Failed to update match outcome', 'error');
+                            }
+                          }}
                           className="h-7 px-2 text-[11px] border border-[#E5E4DA] rounded bg-[#FFFFFF]"
                         >
                           <option value="Open">Open</option>
@@ -1160,26 +1132,29 @@ export const PropertyProfilePage: React.FC = () => {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!seller || !advAmount || Number(advAmount) <= 0) return;
-            updateDb(
-              (prev) =>
-                crmService.addSellerAdvance(prev, {
-                  sellerId: seller.id,
-                  propertyId: property.id,
-                  amount: Number(advAmount),
-                  collectionDate: advDate,
-                  paymentMethod: advMethod,
-                  transactionReference: advRef,
-                  remarks: advRemarks,
-                }),
-              'Seller advance transaction recorded'
-            );
-            setAdvAmount('');
-            setAdvRef('');
-            setAdvRemarks('');
-            setAdvanceModalOpen(false);
+            try {
+              await apiClient.createAdvance({
+                seller_id: seller.id,
+                property_id: property.id,
+                amount: Number(advAmount),
+                collection_date: advDate,
+                payment_method: advMethod,
+                transaction_reference: advRef,
+                remarks: advRemarks,
+                status: 'Collected',
+              });
+              await refreshDb();
+              notify('Seller advance transaction recorded', 'success');
+              setAdvAmount('');
+              setAdvRef('');
+              setAdvRemarks('');
+              setAdvanceModalOpen(false);
+            } catch (err: any) {
+              notify(err.message || 'Failed to record seller advance', 'error');
+            }
           }}
           className="space-y-4"
         >
@@ -1266,28 +1241,30 @@ export const PropertyProfilePage: React.FC = () => {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!editingAdvance) return;
-            updateDb(
-              (prev) =>
-                crmService.updateSellerAdvance(prev, editingAdvance.id, {
-                  status: advUpdateStatus,
-                  refundAmount:
-                    advUpdateStatus === 'Refunded' || advUpdateStatus === 'Partially Refunded'
-                      ? Number(advRefundAmount) || editingAdvance.amount
-                      : undefined,
-                  refundDate:
-                    advUpdateStatus === 'Refunded' || advUpdateStatus === 'Partially Refunded'
-                      ? advRefundDate
-                      : undefined,
-                  adjustedDealId:
-                    advUpdateStatus === 'Adjusted' ? advAdjustedDealId || undefined : undefined,
-                  remarks: advUpdateRemarks,
-                }),
-              `Advance ${editingAdvance.code} marked ${advUpdateStatus}`
-            );
-            setEditingAdvance(null);
+            try {
+              await apiClient.updateAdvance(editingAdvance.id, {
+                status: advUpdateStatus,
+                refund_amount:
+                  advUpdateStatus === 'Refunded' || advUpdateStatus === 'Partially Refunded'
+                    ? Number(advRefundAmount) || editingAdvance.amount
+                    : undefined,
+                refund_date:
+                  advUpdateStatus === 'Refunded' || advUpdateStatus === 'Partially Refunded'
+                    ? advRefundDate
+                    : undefined,
+                adjusted_deal_id:
+                  advUpdateStatus === 'Adjusted' ? advAdjustedDealId || undefined : undefined,
+                remarks: advUpdateRemarks,
+              });
+              await refreshDb();
+              notify(`Advance ${editingAdvance.code} marked ${advUpdateStatus}`, 'success');
+              setEditingAdvance(null);
+            } catch (err: any) {
+              notify(err.message || 'Failed to update advance status', 'error');
+            }
           }}
           className="space-y-4"
         >
@@ -1528,76 +1505,6 @@ export const PropertyProfilePage: React.FC = () => {
             </button>
           </div>
         </div>
-      </Modal>
-
-      {/* Add Document Modal */}
-      <Modal
-        open={docModalOpen}
-        onClose={() => setDocModalOpen(false)}
-        title="Attach Property Document"
-        maxWidthClass="max-w-md"
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!docName.trim()) return;
-            updateDb(
-              (prev) =>
-                crmService.addDocument(prev, {
-                  entityType: 'Property',
-                  entityId: property.id,
-                  name: docName.trim(),
-                  docType,
-                  fileSize: '1.4 MB',
-                }),
-              'Document attached'
-            );
-            setDocName('');
-            setDocModalOpen(false);
-          }}
-          className="space-y-4"
-        >
-          <div>
-            <label className="block text-xs font-medium mb-1">Document Name *</label>
-            <input
-              type="text"
-              required
-              value={docName}
-              onChange={(e) => setDocName(e.target.value)}
-              placeholder="e.g. Encumbrance_Certificate_2026.pdf"
-              className="w-full h-9 px-3 text-xs border border-[#E5E4DA] rounded-lg"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1">Document Type</label>
-            <select
-              value={docType}
-              onChange={(e) => setDocType(e.target.value)}
-              className="w-full h-9 px-2.5 text-xs border border-[#E5E4DA] rounded-lg"
-            >
-              <option value="Title Deed">Title Deed</option>
-              <option value="Survey Sketch">Survey Sketch</option>
-              <option value="Tax Receipt">Tax Receipt</option>
-              <option value="Building Permit">Building Permit</option>
-              <option value="Other">Other</option>
-            </select>
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setDocModalOpen(false)}
-              className="px-4 py-2 text-xs rounded-lg border border-[#E5E4DA] cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-[#064E3B] text-[#FFFFFF] cursor-pointer"
-            >
-              Attach Document
-            </button>
-          </div>
-        </form>
       </Modal>
 
       {/* Schedule Site Visit Modal */}

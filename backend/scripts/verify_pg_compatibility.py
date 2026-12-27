@@ -64,7 +64,7 @@ def verify_postgresql_compatibility():
     print("[2/5] Transactional DDL (BEGIN ... COMMIT) verified.")
 
     # 2. Verify Revision Chain
-    revisions = ["be4c25d2b067", "pg_compat_0002", "43c5f0cc7276", "a1b2c3d4e5f6"]
+    revisions = ["be4c25d2b067", "pg_compat_0002", "43c5f0cc7276", "a1b2c3d4e5f6", "b2c3d4e5f6a7", "c3d4e5f6a7b8"]
     for rev in revisions:
         assert rev in sql_output, f"Revision {rev} not found in compiled SQL"
     print(f"[3/5] Migration revision chain verified: {' -> '.join(revisions)} (HEAD).")
@@ -73,7 +73,20 @@ def verify_postgresql_compatibility():
     assert "TIMESTAMP WITH TIME ZONE" in sql_output, "Missing TIMESTAMP WITH TIME ZONE in PostgreSQL DDL"
     assert "DEFAULT now()" in sql_output or "SET DEFAULT now()" in sql_output, "Missing PostgreSQL now() server default"
     assert "NUMERIC(14, 2)" in sql_output, "Missing NUMERIC(14, 2) price precision"
-    print("[4/5] PostgreSQL data types and server defaults (TIMESTAMPTZ, NUMERIC, now()) verified.")
+
+    # Compile SQLAlchemy metadata directly under PostgreSQL dialect to verify ORM-to-DDL parity
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateTable
+    from app.database.base import Base
+    import app.models.models  # noqa: F401
+
+    pg_dialect = postgresql.dialect()
+    model_ddl = "\n".join(
+        str(CreateTable(tbl).compile(dialect=pg_dialect)) for tbl in Base.metadata.sorted_tables
+    )
+    assert "CREATE TABLE property_documents" in model_ddl
+    assert "file_size INTEGER" in model_ddl, "property_documents.file_size must be INTEGER in PostgreSQL"
+    print("[4/5] PostgreSQL data types, ORM DDL parity, and server defaults (TIMESTAMPTZ, NUMERIC, now()) verified.")
 
     # 4. Verify Critical Tables Present in DDL
     critical_tables = [

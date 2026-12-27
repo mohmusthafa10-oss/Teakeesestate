@@ -23,10 +23,13 @@ def perform_backup():
 
     # 1. Database backup
     if db_url.startswith("postgres"):
+        from urllib.parse import urlparse
+        parsed = urlparse(db_url)
+        safe_host = parsed.hostname or "unknown"
         db_backup_path = os.path.join(BACKUP_DIR, f"teakees_db_{timestamp}.dump")
         # Ensure pg_dump receives a standard postgresql:// URI without SQLAlchemy driver suffix (+psycopg2)
         pg_uri = db_url.replace("postgresql+psycopg2://", "postgresql://")
-        print(f"Executing PostgreSQL dump to: {db_backup_path}")
+        print(f"Executing PostgreSQL dump from '{safe_host}' to: {db_backup_path}")
         import subprocess
         try:
             res = subprocess.run(
@@ -100,8 +103,11 @@ def restore_backup_to_disposable(backup_path: str, target_db_url: str):
     assert os.path.exists(backup_path), f"Backup file {backup_path} not found"
     if target_db_url.startswith("postgres"):
         import subprocess
+        from urllib.parse import urlparse
+        parsed = urlparse(target_db_url)
+        safe_target = f"{parsed.hostname or 'unknown'}{parsed.path or ''}"
         pg_restore_uri = target_db_url.replace("postgresql+psycopg2://", "postgresql://")
-        print(f"Restoring PostgreSQL dump {backup_path} to disposable DB: {pg_restore_uri}")
+        print(f"Restoring PostgreSQL dump {backup_path} to disposable DB: {safe_target}")
         res = subprocess.run(
             ["pg_restore", "-d", pg_restore_uri, "--clean", "--if-exists", backup_path],
             capture_output=True,

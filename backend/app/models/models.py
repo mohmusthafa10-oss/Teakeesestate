@@ -367,6 +367,12 @@ class Property(Base, TimestampMixin):
         back_populates="property",
         cascade="all, delete-orphan",
     )
+    documents: Mapped[List["PropertyDocument"]] = relationship(
+        "PropertyDocument",
+        primaryjoin="and_(Property.id == foreign(PropertyDocument.entity_id), PropertyDocument.entity_type == 'Property')",
+        viewonly=True,
+        order_by="desc(PropertyDocument.uploaded_at)",
+    )
     price_history: Mapped[List["PriceHistory"]] = relationship(
         "PriceHistory",
         back_populates="property",
@@ -452,6 +458,19 @@ class PropertyDocument(Base, TimestampMixin):
         DateTime(timezone=True), default=func.now(), server_default=func.now(), nullable=False
     )
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    @property
+    def display_name(self) -> str:
+        """Extract readable document name when stored as <user_id>__<uuid>__<filename>."""
+        if "__" in (self.name or ""):
+            parts = self.name.split("__", 2)
+            if len(parts) == 3 and parts[2]:
+                return parts[2]
+        return self.name
+
+    @property
+    def download_url(self) -> str:
+        return f"/api/documents/{self.id}/download"
 
     def __repr__(self) -> str:
         return f"<PropertyDocument(id='{self.id}', name='{self.name}', entity_type='{self.entity_type}', entity_id='{self.entity_id}')>"

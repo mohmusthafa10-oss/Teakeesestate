@@ -152,3 +152,34 @@ export function getStatusTone(status: string): string {
 export function generateId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 7)}-${Date.now().toString(36).slice(-4)}`;
 }
+
+export const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
+export const ALLOWED_DOCUMENT_EXTENSIONS = ['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png', '.webp'];
+export const DOCUMENT_ACCEPT_STRING = ALLOWED_DOCUMENT_EXTENSIONS.join(',');
+
+export function formatFileSize(size: unknown): string {
+  if (typeof size === 'string' && size.trim() && Number.isNaN(Number(size))) {
+    return size.trim();
+  }
+  const bytes = Number(size);
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${Math.round(kb)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+export function validateDocumentFile(file: File): string | null {
+  const lower = (file.name || '').toLowerCase();
+  const hasAllowedExt = ALLOWED_DOCUMENT_EXTENSIONS.some((ext) => lower.endsWith(ext));
+  if (!hasAllowedExt) {
+    return 'Unsupported file type. Allowed formats: PDF, DOC, DOCX, JPG, PNG, WEBP.';
+  }
+  if (file.size <= 0) {
+    return 'Selected document file is empty.';
+  }
+  if (file.size > MAX_DOCUMENT_BYTES) {
+    return 'Document exceeds the maximum 5 MB file size limit.';
+  }
+  return null;
+}

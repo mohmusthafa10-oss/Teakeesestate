@@ -10,14 +10,15 @@ Reads DATABASE_URL from environment (via pydantic-settings).
 Never hardcode credentials here — set DATABASE_URL in Render environment variables.
 """
 import logging
+import os
 import sys
 from typing import Generator
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker, Session
 
-from app.core.config import settings
+from app.core.config import assert_safe_database_target, settings
 
 from sqlalchemy.engine.url import make_url
 
@@ -54,6 +55,9 @@ database_url = sanitize_db_url(settings.DATABASE_URL)
 
 def _make_engine():
     """Create the SQLAlchemy engine based on the DATABASE_URL scheme."""
+    allow_remote = os.getenv("ALLOW_REMOTE_DB_IN_DEV", "").strip().lower() in ("1", "true", "yes")
+    assert_safe_database_target(database_url, settings.ENVIRONMENT, allow_remote_dev=allow_remote)
+
     if database_url.startswith("sqlite"):
         if settings.is_production:
             raise RuntimeError(
@@ -129,6 +133,49 @@ def validate_database_connection() -> bool:
     except SQLAlchemyError as exc:
         logger.critical("Unexpected database error during startup: %s", exc)
         raise RuntimeError("Unexpected database error during startup.") from exc
+
+
+REQUIRED_SCHEMA_TABLES = ("users", "sellers", "properties")
+
+
+def verify_database_schema(target_engine=None, require_alembic_version: bool = None) -> bool:
+    """
+    Verify that core database tables created by Alembic migrations exist before
+    the application executes startup queries (such as checking for an Admin user).
+    Never runs create_all() or mutates schema — fails fast with an actionable error.
+    """
+    eng = target_engine or engine
+    check_alembic = settings.is_production if require_alembic_version is None else require_alembic_version
+    required = (*REQUIRED_SCHEMA_TABLES, "alembic_version") if check_alembic else REQUIRED_SCHEMA_TABLES
+
+    try:
+        tables = set(inspect(eng).get_table_names())
+    except SQLAlchemyError as exc:
+        logger.critical("Failed to inspect database schema during startup: %s", exc)
+        raise RuntimeError(
+            "Database schema inspection failed. Check DATABASE_URL and database permissions."
+        ) from exc
+
+    missing = [tbl for tbl in required if tbl not in tables]
+    if missing:
+        missing_str = ", ".join(missing)
+        logger.critical(
+            "FATAL: Required database tables are missing (%s). "
+            "Run 'alembic upgrade head' from the backend directory before starting the API.",
+            missing_str,
+        )
+        raise RuntimeError(
+            f"Database schema is not migrated (missing tables: {missing_str}). "
+            "Run 'alembic upgrade head' from the backend directory before starting the application."
+        )
+
+    if not check_alembic and "alembic_version" not in tables and not settings.ENVIRONMENT.lower() == "testing":
+        logger.warning(
+            "Table 'alembic_version' was not found. Ensure migrations are applied with 'alembic upgrade head'."
+        )
+
+    logger.info("Database schema verified (%d tables present).", len(tables))
+    return True
 
 
 def get_db_diagnostic_info(target_url: str = None) -> dict:

@@ -546,14 +546,8 @@ export const PropertiesPage: React.FC = () => {
                             const newStatus = e.target.value as PropertyStatus;
                             try {
                               await apiClient.updateProperty(prop.id, { status: newStatus });
-                              updateDb(
-                                (prev) =>
-                                  crmService.updateProperty(prev, prop.id, {
-                                    status: newStatus,
-                                  }),
-                                `Status changed to ${newStatus}`
-                              );
                               await refreshDb();
+                              notify(`Status changed to ${newStatus}`, 'success');
                             } catch (err: any) {
                               notify(err.message || 'Failed to update property status', 'error');
                             }
@@ -856,7 +850,7 @@ export const EditPropertyForm: React.FC<{ property: Property; onClose: () => voi
   property,
   onClose,
 }) => {
-  const { db, updateDb, notify, refreshDb } = useCRM();
+  const { db, isAdmin, notify, refreshDb } = useCRM();
   const [title, setTitle] = useState(property.title);
   const [type, setType] = useState<PropertyType>(property.type);
   const [category, setCategory] = useState<PropertyCategory>(property.category);
@@ -901,7 +895,7 @@ export const EditPropertyForm: React.FC<{ property: Property; onClose: () => voi
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiClient.updateProperty(property.id, {
+      const payload: Record<string, any> = {
         title,
         type,
         category,
@@ -919,7 +913,6 @@ export const EditPropertyForm: React.FC<{ property: Property; onClose: () => voi
         market_price: marketPrice ? Number(marketPrice) : undefined,
         price_note: priceNote.trim() || undefined,
         status,
-        assigned_agent_id: assignedAgentId,
         description,
         internal_notes: internalNotes,
         is_managed: isManaged,
@@ -931,43 +924,13 @@ export const EditPropertyForm: React.FC<{ property: Property; onClose: () => voi
         electricity,
         boundary_details: boundaryDetails,
         other_features: otherFeatures,
-      });
-      updateDb(
-        (prev) =>
-          crmService.updateProperty(prev, property.id, {
-            title,
-            type,
-            category,
-            district,
-            panchayath,
-            locality,
-            fullAddress,
-            googleMapsUrl,
-            latitude,
-            longitude,
-            location_accuracy: locationAccuracy,
-            areaValue: Number(areaValue) || property.areaValue,
-            roadConnectivity,
-            expectedPrice: Number(expectedPrice) || property.expectedPrice || property.askingPrice,
-            marketPrice: marketPrice ? Number(marketPrice) : undefined,
-            priceNote: priceNote.trim() || undefined,
-            status,
-            assignedAgentId,
-            description,
-            internalNotes,
-            isManaged,
-            distanceToHighway,
-            nearbyLandmarks,
-            waterAvailability,
-            terrain,
-            frontage,
-            electricity,
-            boundaryDetails,
-            otherFeatures,
-          }),
-        'Property details updated'
-      );
+      };
+      if (isAdmin) {
+        payload.assigned_agent_id = assignedAgentId;
+      }
+      await apiClient.updateProperty(property.id, payload);
       await refreshDb();
+      notify('Property details updated', 'success');
       onClose();
     } catch (err: any) {
       notify(err.message || 'Failed to update property', 'error');

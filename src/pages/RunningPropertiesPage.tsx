@@ -289,15 +289,16 @@ export const RunningPropertiesPage: React.FC = () => {
                       <td className="py-3 px-3">
                         <select
                           value={prop.status}
-                          onChange={(e) =>
-                            updateDb(
-                              (prev) =>
-                                crmService.updateProperty(prev, prop.id, {
-                                  status: e.target.value as PropertyStatus,
-                                }),
-                              `Updated ${prop.title} to ${e.target.value}`
-                            )
-                          }
+                          onChange={async (e) => {
+                            const newStatus = e.target.value as PropertyStatus;
+                            try {
+                              await apiClient.updateProperty(prop.id, { status: newStatus });
+                              await refreshDb();
+                              notify(`Updated ${prop.title} to ${newStatus}`, 'success');
+                            } catch (err: any) {
+                              notify(err.message || 'Failed to update status', 'error');
+                            }
+                          }}
                           className="h-7 px-2 text-[11px] border border-[#E5E4DA] rounded bg-[#FFFFFF]"
                         >
                           <option value="Available">Available</option>

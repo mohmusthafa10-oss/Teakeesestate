@@ -651,16 +651,8 @@ export const DashboardPage: React.FC = () => {
                                 await apiClient.completeFollowUp(fup.id, {
                                   notes: 'Completed from executive dashboard.',
                                 });
-                                updateDb(
-                                  (prev) =>
-                                    crmService.completeFollowUp(
-                                      prev,
-                                      fup.id,
-                                      'Completed from executive dashboard.'
-                                    ),
-                                  'Follow-up marked as completed'
-                                );
                                 await refreshDb();
+                                notify('Follow-up marked as completed', 'success');
                               } catch (err: any) {
                                 notify(err.message || 'Failed to complete follow-up', 'error');
                               }

@@ -17,7 +17,7 @@ from alembic import context
 # Make the app importable from the migrations directory
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
-from app.core.config import settings
+from app.core.config import assert_safe_database_target, settings
 from app.database.base import Base
 from app.database.session import sanitize_db_url
 import app.models.models  # ensure all models are registered with Base.metadata
@@ -39,6 +39,12 @@ if not DATABASE_URL:
         "DATABASE_URL is not set. "
         "Export it as an environment variable before running Alembic."
     )
+
+assert_safe_database_target(
+    DATABASE_URL,
+    settings.ENVIRONMENT,
+    allow_remote_dev=os.getenv("ALLOW_REMOTE_DB_IN_DEV", "").strip().lower() in ("1", "true", "yes"),
+)
 
 
 def run_migrations_offline() -> None:

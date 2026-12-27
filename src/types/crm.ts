@@ -77,6 +77,8 @@ export interface PropertyDocument {
   entityType: 'Property' | 'Seller' | 'Deal' | 'Rental';
   entityId: string;
   name: string;
+  displayName?: string;
+  downloadUrl?: string;
   docType: string;
   fileSize: string;
   uploadedAt: string;

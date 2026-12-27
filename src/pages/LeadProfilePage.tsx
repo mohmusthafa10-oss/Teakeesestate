@@ -106,24 +106,33 @@ export const LeadProfilePage: React.FC = () => {
     db.propertyImages.find((i) => i.propertyId === propertyId && i.isPrimary)?.url ||
     db.propertyImages.find((i) => i.propertyId === propertyId)?.url;
 
-  const handleConnectProperties = () => {
+  const handleConnectProperties = async () => {
     if (selectedPropIds.length === 0) return;
-    const payload = selectedPropIds
+    const items = selectedPropIds
       .map((propId) => suggestedMatches.find((s) => s.property.id === propId))
-      .filter(Boolean)
-      .map((m) => ({
-        leadId: lead.id,
-        propertyId: m!.property.id,
-        matchScore: m!.score,
-        matchReasons: m!.reasons,
-        markShared: markSharedOnConnect,
-      }));
-    updateDb(
-      (prev) => crmService.connectMatches(prev, payload),
-      `Matched ${payload.length} property option(s) for ${lead.name}`
-    );
-    setSelectedPropIds([]);
-    setMatchModalOpen(false);
+      .filter(Boolean);
+    if (items.length === 0) return;
+    try {
+      await Promise.all(
+        items.map((m) =>
+          apiClient.createMatch({
+            lead_id: lead.id,
+            property_id: m!.property.id,
+            match_score: m!.score,
+            match_reasons: JSON.stringify(m!.reasons || []),
+            is_shared: markSharedOnConnect,
+            buyer_interest: 'Pending',
+            outcome: 'Open',
+          })
+        )
+      );
+      await refreshDb();
+      notify(`Matched ${items.length} property option(s) for ${lead.name}`, 'success');
+      setSelectedPropIds([]);
+      setMatchModalOpen(false);
+    } catch (err: any) {
+      notify(err.message || 'Failed to match properties', 'error');
+    }
   };
 
   return (
@@ -408,15 +417,15 @@ export const LeadProfilePage: React.FC = () => {
                         ) : (
                           <button
                             type="button"
-                            onClick={() =>
-                              updateDb(
-                                (prev) =>
-                                  crmService.updateMatch(prev, m.id, {
-                                    isShared: true,
-                                  }),
-                                'Marked property as shared with buyer'
-                              )
-                            }
+                            onClick={async () => {
+                              try {
+                                await apiClient.updateMatch(m.id, { is_shared: true });
+                                await refreshDb();
+                                notify('Marked property as shared with buyer', 'success');
+                              } catch (err: any) {
+                                notify(err.message || 'Failed to mark match as shared', 'error');
+                              }
+                            }}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#E4EBE0] text-[#064E3B] text-[11px] font-medium cursor-pointer"
                           >
                             <Share2 className="w-3 h-3" />
@@ -427,15 +436,15 @@ export const LeadProfilePage: React.FC = () => {
                       <td className="py-3 px-3">
                         <select
                           value={m.buyerInterest}
-                          onChange={(e) =>
-                            updateDb(
-                              (prev) =>
-                                crmService.updateMatch(prev, m.id, {
-                                  buyerInterest: e.target.value as any,
-                                }),
-                              'Interest updated'
-                            )
-                          }
+                          onChange={async (e) => {
+                            try {
+                              await apiClient.updateMatch(m.id, { buyer_interest: e.target.value });
+                              await refreshDb();
+                              notify('Interest updated', 'success');
+                            } catch (err: any) {
+                              notify(err.message || 'Failed to update interest', 'error');
+                            }
+                          }}
                           className="h-7 px-2 text-[11px] border border-[#E5E4DA] rounded bg-[#FFFFFF]"
                         >
                           <option value="Pending">Pending</option>
@@ -448,15 +457,15 @@ export const LeadProfilePage: React.FC = () => {
                       <td className="py-3 px-3">
                         <select
                           value={m.outcome}
-                          onChange={(e) =>
-                            updateDb(
-                              (prev) =>
-                                crmService.updateMatch(prev, m.id, {
-                                  outcome: e.target.value as any,
-                                }),
-                              'Outcome updated'
-                            )
-                          }
+                          onChange={async (e) => {
+                            try {
+                              await apiClient.updateMatch(m.id, { outcome: e.target.value });
+                              await refreshDb();
+                              notify('Outcome updated', 'success');
+                            } catch (err: any) {
+                              notify(err.message || 'Failed to update outcome', 'error');
+                            }
+                          }}
                           className="h-7 px-2 text-[11px] border border-[#E5E4DA] rounded bg-[#FFFFFF]"
                         >
                           <option value="Open">Open</option>
@@ -577,22 +586,22 @@ export const LeadProfilePage: React.FC = () => {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!contactNotes.trim()) return;
-            updateDb(
-              (prev) =>
-                crmService.logContactActivity(prev, {
-                  relatedType: 'Lead',
-                  relatedId: lead.id,
-                  propertyId: matches[0]?.propertyId,
-                  contactMethod,
-                  notes: contactNotes,
-                }),
-              'Lead contact activity logged'
-            );
-            setContactNotes('');
-            setContactModalOpen(false);
+            try {
+              await apiClient.updateLead(lead.id, {
+                last_contacted_date: new Date().toISOString(),
+                last_contact_method: contactMethod,
+                last_conversation_notes: contactNotes.trim(),
+              });
+              await refreshDb();
+              notify('Lead contact activity logged', 'success');
+              setContactNotes('');
+              setContactModalOpen(false);
+            } catch (err: any) {
+              notify(err.message || 'Failed to log contact activity', 'error');
+            }
           }}
           className="space-y-4"
         >

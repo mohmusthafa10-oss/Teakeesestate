@@ -18,7 +18,12 @@ import {
 } from '../types/crm';
 import { Breadcrumbs, PropertyThumbnail } from '../components/common/UIPrimitives';
 import { LocationPickerMap } from '../components/map/LocationPickerMap';
-import { getTodayISO } from '../utils/formatters';
+import {
+  DOCUMENT_ACCEPT_STRING,
+  formatFileSize,
+  getTodayISO,
+  validateDocumentFile,
+} from '../utils/formatters';
 
 const SAMPLE_LOCAL_GALLERY = [
   {
@@ -170,7 +175,7 @@ export const AddSellerPropertyPage: React.FC = () => {
     },
   ]);
   const [documents, setDocuments] = useState<
-    { name: string; docType: string; fileSize: string }[]
+    { name: string; docType: string; fileSize: string; file?: File }[]
   >([]);
 
   // Section C — Listing Details
@@ -229,13 +234,22 @@ export const AddSellerPropertyPage: React.FC = () => {
     const files = e.target.files;
     if (!files) return;
     Array.from(files).forEach((file) => {
-      const sizeKb = Math.round(file.size / 1024);
-      const sizeLabel = sizeKb > 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`;
+      const validationErr = validateDocumentFile(file);
+      if (validationErr) {
+        notify(`${file.name}: ${validationErr}`, 'error');
+        return;
+      }
       setDocuments((prev) => [
         ...prev,
-        { name: file.name, docType: 'Uploaded Document', fileSize: sizeLabel },
+        {
+          name: file.name,
+          docType: newDocType || 'Other',
+          fileSize: formatFileSize(file.size),
+          file,
+        },
       ]);
     });
+    e.target.value = '';
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -345,6 +359,22 @@ export const AddSellerPropertyPage: React.FC = () => {
 
           const apiRes = await apiClient.registerSellerAndProperty(payload);
           createdPropertyId = apiRes.property.id;
+          const fileDocs = documents.filter((d) => d.file);
+          if (fileDocs.length > 0 && currentUser?.role !== 'Telecaller') {
+            for (const doc of fileDocs) {
+              try {
+                await apiClient.uploadDocument({
+                  entity_type: 'Property',
+                  entity_id: createdPropertyId,
+                  doc_type: doc.docType,
+                  display_name: doc.name,
+                  file: doc.file!,
+                });
+              } catch (docErr: any) {
+                notify(`Property saved, but document ${doc.name} failed: ${docErr.message}`, 'error');
+              }
+            }
+          }
           await refreshDb();
           notify(`Seller & Property (${apiRes.property.code || nextPropertyCode}) registered across CRM`, 'success');
           navigate({ page: 'property-detail', id: createdPropertyId });
@@ -1217,25 +1247,21 @@ export const AddSellerPropertyPage: React.FC = () => {
               <label className="text-xs font-semibold text-[#20251F]">
                 Documents & Deeds ({documents.length})
               </label>
-              <label className="px-3 py-1.5 rounded-lg border border-[#E5E4DA] bg-[#F1F0E8]/60 hover:bg-[#E4EBE0] text-xs font-medium text-[#20251F] flex items-center gap-1.5 cursor-pointer transition-colors">
-                <FilePlus2 className="w-3.5 h-3.5 text-[#064E3B]" />
-                Attach Files
-                <input
-                  type="file"
-                  multiple
-                  onChange={handleDocFileAttach}
-                  className="hidden"
-                />
-              </label>
+              {!(localStorage.getItem('crm_access_token') && currentUser?.role === 'Telecaller') && (
+                <label className="px-3 py-1.5 rounded-lg border border-[#E5E4DA] bg-[#F1F0E8]/60 hover:bg-[#E4EBE0] text-xs font-medium text-[#20251F] flex items-center gap-1.5 cursor-pointer transition-colors">
+                  <FilePlus2 className="w-3.5 h-3.5 text-[#064E3B]" />
+                  Attach Files
+                  <input
+                    type="file"
+                    multiple
+                    accept={DOCUMENT_ACCEPT_STRING}
+                    onChange={handleDocFileAttach}
+                    className="hidden"
+                  />
+                </label>
+              )}
             </div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                value={newDocName}
-                onChange={(e) => setNewDocName(e.target.value)}
-                placeholder="Document reference name (e.g. Tax_Receipt_2026.pdf)"
-                className="flex-1 min-w-[200px] h-9 px-3 text-xs bg-[#FFFFFF] border border-[#E5E4DA] rounded-lg"
-              />
+            <div className="flex flex-wrap gap-2 items-center">
               <select
                 value={newDocType}
                 onChange={(e) => setNewDocType(e.target.value)}
@@ -1247,21 +1273,39 @@ export const AddSellerPropertyPage: React.FC = () => {
                 <option value="Building Permit">Building Permit</option>
                 <option value="Owner Mandate">Owner Mandate</option>
               </select>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newDocName.trim()) return;
-                  setDocuments((prev) => [
-                    ...prev,
-                    { name: newDocName.trim(), docType: newDocType, fileSize: '1.0 MB' },
-                  ]);
-                  setNewDocName('');
-                }}
-                className="h-9 px-3 rounded-lg bg-[#E4EBE0] hover:bg-[#A8B9A2]/40 text-xs font-medium text-[#064E3B] flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Ref
-              </button>
+              {!localStorage.getItem('crm_access_token') && (
+                <>
+                  <input
+                    type="text"
+                    value={newDocName}
+                    onChange={(e) => setNewDocName(e.target.value)}
+                    placeholder="Document reference name (e.g. Tax_Receipt_2026.pdf)"
+                    className="flex-1 min-w-[200px] h-9 px-3 text-xs bg-[#FFFFFF] border border-[#E5E4DA] rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newDocName.trim()) return;
+                      setDocuments((prev) => [
+                        ...prev,
+                        { name: newDocName.trim(), docType: newDocType, fileSize: '1.0 MB' },
+                      ]);
+                      setNewDocName('');
+                    }}
+                    className="h-9 px-3 rounded-lg bg-[#E4EBE0] hover:bg-[#A8B9A2]/40 text-xs font-medium text-[#064E3B] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Ref
+                  </button>
+                </>
+              )}
+              {localStorage.getItem('crm_access_token') && (
+                <span className="text-[11px] text-[#77796F]">
+                  {currentUser?.role === 'Telecaller'
+                    ? 'Private documents can be uploaded by Admin or the assigned Advisor after registration.'
+                    : 'Choose document type and click Attach Files (PDF, DOC, DOCX, JPG, PNG, WEBP up to 5 MB).'}
+                </span>
+              )}
             </div>
             {documents.length > 0 && (
               <div className="divide-y divide-[#E5E4DA] border border-[#E5E4DA] rounded-lg">

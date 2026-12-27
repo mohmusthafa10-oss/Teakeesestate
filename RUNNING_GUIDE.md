@@ -1,10 +1,18 @@
 # Real Estate CRM — Running & Deployment Guide
 
-This guide details how to start both the **Backend (Python FastAPI)** and **Frontend (React 19 + Vite)** concurrently, along with testing, seeding, and troubleshooting instructions.
+This guide details how to start both the **Backend (Python FastAPI)** and **Frontend (React 19 + Vite)** concurrently, along with testing, database isolation, seeding, and troubleshooting instructions.
 
 ---
 
-## 1. Quick Start (Step-by-Step)
+## 1. Environment & Database Isolation
+
+- **Local Development:** `backend/.env` should remain configured with `ENVIRONMENT="development"` and a local database such as `DATABASE_URL="sqlite:///./teakees_crm.db"` (or local Docker PostgreSQL on `localhost`), with `UPLOAD_DIR="./uploads"`. Never place live Render or production PostgreSQL credentials inside `backend/.env` — local development/testing modes actively reject remote non-local PostgreSQL hosts by default.
+- **Automated Tests:** `pytest` automatically provisions an isolated temporary SQLite database and temporary rate-limiter store per test session and cleans them up on exit without touching `backend/teakees_crm.db` or `backend/data/rate_limits.db`.
+- **Production (Render / Hostinger VPS):** Configured solely via host environment variables with `ENVIRONMENT="production"` and a PostgreSQL `DATABASE_URL`. Production strictly refuses SQLite.
+
+---
+
+## 2. Quick Start (Step-by-Step)
 
 ### Terminal 1: Start the Backend (FastAPI on Port 8000)
 

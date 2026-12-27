@@ -1,7 +1,8 @@
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Generic, List, Optional, TypeVar, Any
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, constr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, constr, field_validator
 
 T = TypeVar("T")
 
@@ -122,20 +123,48 @@ class PropertyImageResponse(BaseModel):
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
 
+def _parse_file_size_bytes(v: Any) -> Optional[int]:
+    """Normalize integer bytes or human-readable size strings ('1.4 MB', '950 KB') to integer bytes."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return max(0, int(v))
+    if isinstance(v, str):
+        s = v.strip().upper()
+        if s.isdigit():
+            return int(s)
+        m = re.match(r"^(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$", s)
+        if m:
+            num = float(m.group(1))
+            unit = m.group(2) or "B"
+            mult = {"B": 1, "KB": 1024, "MB": 1024 * 1024, "GB": 1024 * 1024 * 1024}[unit]
+            return max(0, int(num * mult))
+    return None
+
+
 class PropertyDocumentCreate(BaseModel):
     entity_type: str = "Property"
     name: str
     doc_type: str = "Document"
-    file_size: Optional[str] = "0 KB"
+    file_size: Optional[int] = None
     notes: Optional[str] = ""
+
+    @field_validator("file_size", mode="before")
+    @classmethod
+    def coerce_file_size(cls, v: Any) -> Optional[int]:
+        return _parse_file_size_bytes(v)
 
 class PropertyDocumentResponse(BaseModel):
     id: str
     entity_type: str
     entity_id: str
     name: str
-    doc_type: str
-    file_size: Optional[str] = None
+    display_name: Optional[str] = None
+    download_url: Optional[str] = None
+    doc_type: Optional[str] = "Other"
+    file_size: Optional[int] = None
     uploaded_at: datetime
     notes: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
@@ -375,6 +404,7 @@ class PropertyMatchCreate(BaseModel):
     property_id: str
     match_score: int = 50
     match_reasons: Optional[str] = "[]"
+    is_shared: bool = False
     buyer_interest: str = "Pending"
     outcome: str = "Open"
     notes: Optional[str] = ""
@@ -392,8 +422,8 @@ class PropertyMatchResponse(BaseModel):
     property_id: str
     match_score: int
     match_reasons: Optional[str] = None
-    matched_at: Optional[str] = None
-    shared_at: Optional[str] = None
+    matched_at: Optional[Any] = None
+    shared_at: Optional[Any] = None
     is_shared: bool
     buyer_interest: str
     site_visit_scheduled: bool

@@ -11,6 +11,8 @@ from app.api.deps import (
     get_current_active_user,
     require_permission,
 )
+from app.api.routes.documents import delete_entity_documents
+from app.api.routes.uploads import safely_remove_private_file
 from app.core.permissions import Permission
 from app.database.session import get_db
 from app.models.models import PriceHistory, Property, PropertyImage, PropertyMatch, PropertyPublication, User
@@ -37,6 +39,16 @@ from app.services.services import (
 router = APIRouter(prefix="/api/properties", tags=["Properties"])
 
 
+def serialize_property_for_user(prop: Property, current_user: User) -> PropertyResponse:
+    """Serialize Property while stripping private PropertyDocument metadata from unauthorized roles."""
+    resp = PropertyResponse.model_validate(prop)
+    role = getattr(current_user, "role", "")
+    can_view_docs = role == "Admin" or (role == "Agent" and prop.assigned_agent_id == current_user.id)
+    if not can_view_docs:
+        resp.documents = []
+    return resp
+
+
 class PropertyAssignRequest(BaseModel):
     assigned_agent_id: str = Field(..., description="User ID of the agent to assign")
 
@@ -55,7 +67,8 @@ def get_properties(
 ):
     agent_id = current_user.id if current_user.role == "Agent" else None
     items, total = list_properties(db, page, page_size, search, status, type, category, district, agent_id)
-    return PaginatedResponse(items=items, total=total, page=page, page_size=page_size)
+    serialized = [serialize_property_for_user(item, current_user) for item in items]
+    return PaginatedResponse(items=serialized, total=total, page=page, page_size=page_size)
 
 
 @router.post("", response_model=PropertyResponse, status_code=status.HTTP_201_CREATED)
@@ -68,7 +81,7 @@ def add_property(
         raise HTTPException(status_code=400, detail="seller_id is required")
     prop = create_property(db, data, current_user.id)
     prop.days_listed = calculate_days_listed(prop.listed_date, prop.created_at)
-    return prop
+    return serialize_property_for_user(prop, current_user)
 
 
 @router.get("/map", response_model=List[PropertyResponse])
@@ -86,7 +99,8 @@ def get_map_view(
         filters["type"] = type
     if district:
         filters["district"] = district
-    return get_map_properties(db, filters)
+    items = get_map_properties(db, filters)
+    return [serialize_property_for_user(item, current_user) for item in items]
 
 
 @router.get("/{id}", response_model=PropertyResponse)
@@ -100,7 +114,7 @@ def get_property_by_id(
         raise HTTPException(status_code=404, detail="Property not found")
     check_record_access(prop, current_user)
     prop.days_listed = calculate_days_listed(prop.listed_date, prop.created_at)
-    return prop
+    return serialize_property_for_user(prop, current_user)
 
 
 @router.put("/{id}", response_model=PropertyResponse)
@@ -116,7 +130,7 @@ def update_property_by_id(
     check_record_access(prop, current_user)
     check_reassignment_permission(data, current_user)
     prop = update_property(db, id, data, current_user.id)
-    return prop
+    return serialize_property_for_user(prop, current_user)
 
 
 @router.patch("/{id}/assign", response_model=dict)
@@ -265,9 +279,12 @@ def delete_property_endpoint(
     check_record_access(prop, current_user)
     code = prop.code
     title = prop.title
+    doc_keys = delete_entity_documents(db, "Property", id)
     db.delete(prop)
     log_activity(db, "Property", id, "Deleted", f"Property {title} ({code}) deleted", current_user.id)
     db.commit()
+    for key in doc_keys:
+        safely_remove_private_file(db, key)
     return {"detail": "Property deleted successfully", "id": id}
 
 

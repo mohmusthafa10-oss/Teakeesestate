@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { crmService } from '../services/crmService';
 import { apiClient } from '../services/apiClient';
+import { formatFileSize } from '../utils/formatters';
 import { CRMDatabase, RoutePage, User } from '../types/crm';
 
 export interface RouteState {
@@ -225,6 +226,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         canAdmin ? apiClient.getInvestors() : Promise.resolve(null),
         canAgent ? apiClient.getTenants() : Promise.resolve(null),
         canAdmin ? apiClient.getExpenses() : Promise.resolve(null),
+        canAgent ? apiClient.getDocuments() : Promise.resolve(null),
       ]);
       const [
         propsRes,
@@ -243,6 +245,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         investorsRes,
         tenantsRes,
         expensesRes,
+        documentsRes,
       ] = results;
 
       const hasRealFailure = results.some((r) => {
@@ -282,9 +285,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   entityType: d.entity_type || 'Property',
                   entityId: d.entity_id || p.id,
                   name: d.name,
+                  displayName: d.display_name || d.displayName || d.name,
+                  downloadUrl: d.download_url || d.downloadUrl || `/api/documents/${d.id}/download`,
                   docType: d.doc_type || d.docType || 'Other',
-                  fileSize: d.file_size || d.fileSize || '',
-                  uploadedAt: d.created_at || d.uploaded_at || '',
+                  fileSize: formatFileSize(d.file_size ?? d.fileSize),
+                  uploadedAt: d.uploaded_at || d.created_at || '',
                   notes: d.notes || '',
                 });
               }
@@ -329,7 +334,23 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             };
           });
           next.propertyImages = collectedImages;
-          next.propertyDocuments = collectedDocs;
+          if (!(documentsRes.status === 'fulfilled' && Array.isArray(documentsRes.value))) {
+            next.propertyDocuments = collectedDocs;
+          }
+        }
+        if (documentsRes.status === 'fulfilled' && Array.isArray(documentsRes.value)) {
+          next.propertyDocuments = documentsRes.value.map((d: any) => ({
+            id: d.id,
+            entityType: d.entity_type || 'Property',
+            entityId: d.entity_id || '',
+            name: d.name,
+            displayName: d.display_name || d.displayName || d.name,
+            downloadUrl: d.download_url || d.downloadUrl || `/api/documents/${d.id}/download`,
+            docType: d.doc_type || d.docType || 'Other',
+            fileSize: formatFileSize(d.file_size ?? d.fileSize),
+            uploadedAt: d.uploaded_at || d.created_at || '',
+            notes: d.notes || '',
+          }));
         }
         if (sellersRes.status === 'fulfilled' && sellersRes.value?.items) {
           next.sellers = sellersRes.value.items.map((s: any) => ({

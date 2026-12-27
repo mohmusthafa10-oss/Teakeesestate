@@ -1,7 +1,59 @@
 import os
-from typing import List, Union
-from pydantic import AnyHttpUrl, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Any, List, Optional, Type, Union
+from urllib.parse import urlparse
+from pydantic import AnyHttpUrl, field_validator, model_validator
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+
+
+LOCAL_DB_HOSTS = {"", "localhost", "127.0.0.1", "::1", "db", "postgres", "host.docker.internal"}
+
+
+def is_local_db_host(host: Optional[str]) -> bool:
+    """Return True if database hostname refers to a local or Docker-compose development host."""
+    if not host:
+        return True
+    normalized = host.strip().lower().strip("[]")
+    return normalized in LOCAL_DB_HOSTS
+
+
+def assert_safe_database_target(
+    database_url: str,
+    environment: str,
+    allow_remote_dev: bool = False,
+    exc_cls: Type[Exception] = RuntimeError,
+) -> None:
+    """
+    Enforce environment-to-database isolation:
+    - production: PostgreSQL required; SQLite is strictly prohibited.
+    - development/testing: Remote/production PostgreSQL hosts are blocked to prevent
+      accidental local writes against live production data.
+    """
+    env = (environment or "").strip().lower()
+    clean_url = (database_url or "").strip().strip("'\"")
+
+    if not clean_url:
+        raise exc_cls("DATABASE_URL must be configured.")
+
+    if env == "production":
+        if clean_url.startswith("sqlite"):
+            raise exc_cls(
+                "FATAL CONFIGURATION ERROR: Attempting to run in production mode with a SQLite database. "
+                "PostgreSQL is required in production. Set DATABASE_URL to a valid PostgreSQL connection URI."
+            )
+        return
+
+    if env in ("development", "testing"):
+        if clean_url.startswith("sqlite"):
+            return
+        parsed = urlparse(clean_url)
+        host = parsed.hostname
+        if not is_local_db_host(host):
+            if env == "development" and allow_remote_dev:
+                return
+            raise exc_cls(
+                f"FATAL ISOLATION GUARD: Refusing to connect '{env}' environment to remote database host '{host}'. "
+                "Local development and automated tests must target a local database (SQLite or localhost PostgreSQL)."
+            )
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Teakees Real Estate CRM"
@@ -84,11 +136,16 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return (self.ENVIRONMENT or "").lower() == "production"
 
-    from pydantic import model_validator
-
     @model_validator(mode="after")
     def validate_production_secret(self) -> "Settings":
         env = (self.ENVIRONMENT or "").lower()
+        allow_remote = os.getenv("ALLOW_REMOTE_DB_IN_DEV", "").strip().lower() in ("1", "true", "yes")
+        assert_safe_database_target(
+            self.DATABASE_URL,
+            env,
+            allow_remote_dev=allow_remote,
+            exc_cls=ValueError,
+        )
         if env == "production":
             if not self.SECRET_KEY or not self.SECRET_KEY.strip():
                 raise ValueError("FATAL SECURITY CONFIGURATION: SECRET_KEY must be set in production environment.")
@@ -121,6 +178,21 @@ class Settings(BaseSettings):
         case_sensitive=True,
         extra="ignore"
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Exclude local .env files during automated tests so test suites stay completely isolated."""
+        env = os.getenv("ENVIRONMENT", "").strip().lower()
+        if env == "testing" or os.getenv("PYTEST_CURRENT_TEST"):
+            return init_settings, env_settings, file_secret_settings
+        return init_settings, env_settings, dotenv_settings, file_secret_settings
 
 settings = Settings()
 

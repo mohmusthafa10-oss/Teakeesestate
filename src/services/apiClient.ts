@@ -54,7 +54,10 @@ export function resolveMediaUrl(rawUrl?: string | null): string {
   if (trimmed.startsWith('data:') || trimmed.startsWith('blob:') || /^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
-  const isBackendUpload = trimmed.startsWith('/uploads/') || trimmed.startsWith('/api/uploads/');
+  const isBackendUpload =
+    trimmed.startsWith('/uploads/') ||
+    trimmed.startsWith('/api/uploads/') ||
+    trimmed.startsWith('/api/documents/');
   if (!isBackendUpload) {
     return trimmed;
   }
@@ -67,7 +70,11 @@ export function isBackendMediaUrl(rawUrl?: string | null): boolean {
   return (
     trimmed.startsWith('/uploads/') ||
     trimmed.startsWith('/api/uploads/') ||
-    (!!API_BASE && (trimmed.startsWith(`${API_BASE}/uploads/`) || trimmed.startsWith(`${API_BASE}/api/uploads/`)))
+    trimmed.startsWith('/api/documents/') ||
+    (!!API_BASE &&
+      (trimmed.startsWith(`${API_BASE}/uploads/`) ||
+        trimmed.startsWith(`${API_BASE}/api/uploads/`) ||
+        trimmed.startsWith(`${API_BASE}/api/documents/`)))
   );
 }
 
@@ -328,6 +335,67 @@ class ApiClient {
     return this.request(`/api/properties/${propertyId}/media/${mediaId}`, {
       method: 'DELETE',
     });
+  }
+
+  // ==================== DOCUMENTS ====================
+  async getDocuments(params: { entity_type?: string; entity_id?: string } = {}): Promise<any[]> {
+    const query = new URLSearchParams();
+    if (params.entity_type) query.append('entity_type', params.entity_type);
+    if (params.entity_id) query.append('entity_id', params.entity_id);
+    const qs = query.toString();
+    return this.request<any[]>(`/api/documents${qs ? `?${qs}` : ''}`);
+  }
+
+  async uploadDocument(payload: {
+    entity_type: 'Property' | 'Seller';
+    entity_id: string;
+    doc_type: string;
+    display_name?: string;
+    notes?: string;
+    file: File;
+  }): Promise<any> {
+    const formData = new FormData();
+    formData.append('entity_type', payload.entity_type);
+    formData.append('entity_id', payload.entity_id);
+    formData.append('doc_type', payload.doc_type);
+    if (payload.display_name) formData.append('display_name', payload.display_name);
+    if (payload.notes) formData.append('notes', payload.notes);
+    formData.append('file', payload.file);
+    return this.request('/api/documents', {
+      method: 'POST',
+      body: formData,
+    });
+  }
+
+  async deleteDocument(docId: string): Promise<any> {
+    return this.request(`/api/documents/${docId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async downloadAuthenticatedFile(rawUrl: string, filename?: string): Promise<void> {
+    const blobUrl = await this.fetchMediaBlobUrl(rawUrl);
+    if (!blobUrl) {
+      throw new Error('Unable to access private document (unauthorized or missing)');
+    }
+    try {
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      if (filename) {
+        link.download = filename;
+      }
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } finally {
+      window.setTimeout(() => {
+        if (blobUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(blobUrl);
+        }
+      }, 60_000);
+    }
   }
 
   async getPropertyPriceHistory(id: string): Promise<any[]> {
@@ -664,6 +732,13 @@ class ApiClient {
   async createUser(data: any): Promise<User> {
     return this.request<User>('/api/users', {
       method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateUser(id: string, data: { name?: string; phone?: string; role?: string; designation?: string; active?: boolean; password?: string }): Promise<User> {
+    return this.request<User>(`/api/users/${id}`, {
+      method: 'PUT',
       body: JSON.stringify(data),
     });
   }

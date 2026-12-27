@@ -24,6 +24,7 @@ router = APIRouter(prefix="/api/uploads", tags=["Uploads"])
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".pdf", ".docx", ".doc", ".mp4", ".mov", ".webm"}
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm"}
+ALLOWED_DOCUMENT_EXTENSIONS = ALLOWED_EXTENSIONS - ALLOWED_VIDEO_EXTENSIONS
 ALLOWED_MIME = {
     "image/jpeg",
     "image/png",
@@ -70,37 +71,61 @@ def ensure_upload_dirs() -> tuple[str, str]:
     return public_dir, private_dir
 
 
-@router.post("")
-async def upload_file(
-    file: UploadFile = File(...),
-    private: bool = Query(False),
-    current_user: User = Depends(get_current_active_user),
-):
+def _sanitize_document_stem(raw_name: Optional[str]) -> str:
+    """Create a safe ASCII filename stem matching SAFE_FILENAME_PATTERN."""
+    base = os.path.splitext(os.path.basename((raw_name or "").strip()))[0]
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", base).strip("_-")
+    return cleaned[:60]
+
+
+def store_validated_upload(
+    file: UploadFile,
+    private: bool,
+    owner_id: str,
+    display_name: Optional[str] = None,
+    allow_video: bool = True,
+) -> dict:
     """
-    Upload a media file (up to 5 MiB) with strict server-side MIME detection.
-    Public uploads receive a static URL. Private uploads are stored in an isolated
-    directory and accessed only via the authenticated, authorized private download endpoint.
+    Validate extension, bounded streaming size, and server-side magic MIME type,
+    then write the upload to the segregated public or private storage directory.
     """
     public_dir, private_dir = ensure_upload_dirs()
     upload_dir = private_dir if private else public_dir
 
-    # Validate file extension
-    ext = os.path.splitext(file.filename or "")[1].lower()
-    if ext not in ALLOWED_EXTENSIONS:
+    raw_filename = file.filename or ""
+    ext = os.path.splitext(raw_filename)[1].lower()
+    allowed_exts = ALLOWED_EXTENSIONS if allow_video else ALLOWED_DOCUMENT_EXTENSIONS
+    is_video = ext in ALLOWED_VIDEO_EXTENSIONS
+
+    if is_video and (private or not allow_video):
+        try:
+            file.file.close()
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Videos cannot be uploaded as private documents")
+
+    if ext not in allowed_exts:
+        try:
+            file.file.close()
+        except Exception:
+            pass
         raise HTTPException(status_code=400, detail="Disallowed file format")
 
     if private:
-        # Encode uploader id for reliable ownership verification on private downloads
-        filename = f"{current_user.id}__{uuid.uuid4()}{ext}"
+        # Encode sanitized uploader id for reliable ownership verification on private downloads
+        safe_owner_id = re.sub(r"[^a-zA-Z0-9_-]+", "_", owner_id).strip("_") or "user"
+        if display_name is not None:
+            stem = _sanitize_document_stem(display_name) or _sanitize_document_stem(raw_filename)
+            if stem:
+                filename = f"{safe_owner_id}__{uuid.uuid4().hex[:12]}__{stem}{ext}"
+            else:
+                filename = f"{safe_owner_id}__{uuid.uuid4()}{ext}"
+        else:
+            filename = f"{safe_owner_id}__{uuid.uuid4()}{ext}"
     else:
         filename = f"{uuid.uuid4()}{ext}"
 
     dest_path = os.path.join(upload_dir, filename)
-
-    # Stream the upload to disk while enforcing size limit (15 MiB for video, 5 MiB for image/doc)
-    is_video = ext in ALLOWED_VIDEO_EXTENSIONS
-    if is_video and private:
-        raise HTTPException(status_code=400, detail="Videos cannot be uploaded as private documents")
     max_size = (15 * 1024 * 1024) if is_video else (5 * 1024 * 1024)
     limit_label = "15 MiB" if is_video else "5 MiB"
     total = 0
@@ -120,6 +145,11 @@ async def upload_file(
     finally:
         file.file.close()
 
+    if total == 0:
+        if os.path.exists(dest_path):
+            os.remove(dest_path)
+        raise HTTPException(status_code=400, detail="Empty files are not permitted")
+
     # Server-side MIME detection using python-magic (fail-closed)
     try:
         import magic
@@ -129,13 +159,11 @@ async def upload_file(
             os.remove(dest_path)
         raise HTTPException(status_code=400, detail="Unable to verify file MIME type")
 
-    # Closed whitelist check
     if mime_type not in ALLOWED_MIME:
         if os.path.exists(dest_path):
             os.remove(dest_path)
         raise HTTPException(status_code=400, detail="Disallowed MIME type")
 
-    # Extension-to-MIME consistency check
     if mime_type not in EXTENSION_TO_MIME.get(ext, set()):
         if os.path.exists(dest_path):
             os.remove(dest_path)
@@ -148,11 +176,117 @@ async def upload_file(
         "mime": mime_type,
         "private": private,
     }
-    if not private:
-        response["url"] = f"/uploads/{filename}"
-    else:
-        response["url"] = f"/api/uploads/private/{filename}"
+    response["url"] = f"/api/uploads/private/{filename}" if private else f"/uploads/{filename}"
     return response
+
+
+def safe_resolve_private_file(filename: str) -> str:
+    """Validate and canonicalize a filename strictly inside PRIVATE_UPLOAD_DIR."""
+    if not filename or not SAFE_FILENAME_PATTERN.match(filename) or ".." in filename or "/" in filename or "\\" in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename format")
+
+    _, private_dir = ensure_upload_dirs()
+    canonical_private_dir = os.path.realpath(private_dir)
+    target_path = os.path.join(private_dir, filename)
+    canonical_target_path = os.path.realpath(target_path)
+
+    if not (canonical_target_path == canonical_private_dir or canonical_target_path.startswith(canonical_private_dir + os.sep)):
+        raise HTTPException(status_code=400, detail="Access denied: Invalid file path")
+
+    if os.path.islink(target_path):
+        raise HTTPException(status_code=400, detail="Access denied: Symlinks not permitted")
+
+    return canonical_target_path
+
+
+def safely_remove_private_file(db: Session, filename: str) -> bool:
+    """Safely unlink an unreferenced private file from PRIVATE_UPLOAD_DIR."""
+    if not filename or not SAFE_FILENAME_PATTERN.match(filename) or ".." in filename or "/" in filename or "\\" in filename:
+        return False
+
+    still_doc = db.query(PropertyDocument.id).filter(PropertyDocument.name == filename).first()
+    if still_doc:
+        return False
+
+    still_media = (
+        db.query(SubmissionMedia.id)
+        .filter((SubmissionMedia.storage_key == filename) | (SubmissionMedia.thumbnail_key == filename))
+        .first()
+    )
+    if still_media:
+        return False
+
+    try:
+        canonical_target_path = safe_resolve_private_file(filename)
+    except HTTPException:
+        return False
+
+    if os.path.isfile(canonical_target_path):
+        os.remove(canonical_target_path)
+        return True
+    return False
+
+
+def check_document_access(
+    db: Session,
+    entity_type: str,
+    entity_id: str,
+    current_user: User,
+    not_found_on_missing: bool = False,
+) -> None:
+    """Enforce Admin and assigned-Agent permissions for PropertyDocument access."""
+    if entity_type not in ("Property", "Seller"):
+        if not_found_on_missing:
+            raise HTTPException(status_code=400, detail="entity_type must be 'Property' or 'Seller'")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: Invalid document entity type")
+
+    entity = (
+        db.query(Property).filter(Property.id == entity_id).first()
+        if entity_type == "Property"
+        else db.query(Seller).filter(Seller.id == entity_id).first()
+    )
+    if not entity:
+        if not_found_on_missing:
+            raise HTTPException(status_code=404, detail=f"{entity_type} not found")
+        if getattr(current_user, "role", "") == "Admin":
+            return
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: Document entity not found")
+
+    role = getattr(current_user, "role", "")
+    if role == "Admin":
+        return
+
+    if role != "Agent":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Private documents are restricted to administrators and assigned advisors",
+        )
+
+    assigned_agent_id = getattr(entity, "assigned_agent_id", None)
+    if assigned_agent_id != current_user.id:
+        if assigned_agent_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access denied: Private {entity_type.lower()} document is assigned to another advisor",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied: Private {entity_type.lower()} document requires advisor assignment",
+        )
+
+
+@router.post("")
+async def upload_file(
+    file: UploadFile = File(...),
+    private: bool = Query(False),
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Upload a media file (up to 5 MiB) with strict server-side MIME detection.
+    Public uploads receive a static URL. Private uploads are stored in an isolated
+    directory and accessed only via the authenticated, authorized private download endpoint.
+    """
+    return store_validated_upload(file=file, private=private, owner_id=current_user.id, allow_video=True)
 
 
 @router.get("/private/{filename}")
@@ -165,22 +299,7 @@ async def download_private_file(
     Download a private media file with strict authentication and database record authorization.
     Protects against path traversal, symlink attacks, and cross-agent document snooping.
     """
-    if not SAFE_FILENAME_PATTERN.match(filename) or ".." in filename or "/" in filename or "\\" in filename:
-        raise HTTPException(status_code=400, detail="Invalid filename format")
-
-    public_dir, private_dir = ensure_upload_dirs()
-    canonical_private_dir = os.path.realpath(private_dir)
-
-    target_path = os.path.join(private_dir, filename)
-    canonical_target_path = os.path.realpath(target_path)
-
-    # Ensure target path does not escape private upload directory
-    if not (canonical_target_path == canonical_private_dir or canonical_target_path.startswith(canonical_private_dir + os.sep)):
-        raise HTTPException(status_code=400, detail="Access denied: Invalid file path")
-
-    # Symlink protection
-    if os.path.islink(target_path):
-        raise HTTPException(status_code=400, detail="Access denied: Symlinks not permitted")
+    canonical_target_path = safe_resolve_private_file(filename)
 
     if not os.path.exists(canonical_target_path):
         raise HTTPException(status_code=404, detail="File not found")
@@ -191,20 +310,7 @@ async def download_private_file(
         # 1. Check PropertyDocument records
         doc = db.query(PropertyDocument).filter(PropertyDocument.name == filename).first()
         if doc:
-            if doc.entity_type == "Property":
-                prop = db.query(Property).filter(Property.id == doc.entity_id).first()
-                if prop and prop.assigned_agent_id and prop.assigned_agent_id != current_user.id:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Access denied: Private property document is assigned to another advisor",
-                    )
-            elif doc.entity_type == "Seller":
-                seller = db.query(Seller).filter(Seller.id == doc.entity_id).first()
-                if seller and seller.assigned_agent_id and seller.assigned_agent_id != current_user.id:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Access denied: Private seller document is assigned to another advisor",
-                    )
+            check_document_access(db, doc.entity_type, doc.entity_id, current_user)
 
         # 2. Check SubmissionMedia records
         media = db.query(SubmissionMedia).filter(SubmissionMedia.storage_key == filename).first()
@@ -376,9 +482,8 @@ async def serve_upload_file(
             detail="Access denied: Submission media is not accessible",
         )
 
-    # 3. Unattached file in public upload dir: require authenticated user
-    # Never serve unattached files from private_dir via this endpoint
-    if in_private_dir:
+    # 3. Private PropertyDocuments and files inside PRIVATE_UPLOAD_DIR must NEVER be exposed publicly
+    if in_private_dir or db.query(PropertyDocument.id).filter(PropertyDocument.name == filename).first():
         raise HTTPException(status_code=404, detail="File not found")
 
     if not current_user:

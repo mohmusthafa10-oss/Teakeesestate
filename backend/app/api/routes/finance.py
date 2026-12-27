@@ -1,11 +1,12 @@
 import uuid
+from datetime import date, datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_active_user, require_admin, require_permission
 from app.database.session import get_db
-from app.models.models import Expense, Investment, Investor, SellerAdvance, User
+from app.models.models import Expense, Investment, Investor, Property, Seller, SellerAdvance, User
 from app.schemas.schemas import (
     ExpenseCreate,
     ExpenseResponse,
@@ -39,6 +40,20 @@ def add_advance(
     current_user: User = Depends(require_permission("finance.manage")),
     db: Session = Depends(get_db),
 ):
+    if not data.seller_id or not db.query(Seller).filter(Seller.id == data.seller_id).first():
+        raise HTTPException(status_code=400, detail="Valid seller_id is required")
+    if data.property_id and not db.query(Property).filter(Property.id == data.property_id).first():
+        raise HTTPException(status_code=400, detail="Referenced property does not exist")
+
+    parsed_date = date.today()
+    if data.collection_date:
+        if isinstance(data.collection_date, date) and not isinstance(data.collection_date, datetime):
+            parsed_date = data.collection_date
+        elif isinstance(data.collection_date, datetime):
+            parsed_date = data.collection_date.date()
+        elif isinstance(data.collection_date, str):
+            parsed_date = date.fromisoformat(data.collection_date[:10])
+
     code = generate_sequential_code(db, "ADV", pad=4, start=1001)
     adv = SellerAdvance(
         id=str(uuid.uuid4()),
@@ -46,7 +61,7 @@ def add_advance(
         seller_id=data.seller_id,
         property_id=data.property_id,
         amount=data.amount,
-        collection_date=data.collection_date,
+        collection_date=parsed_date,
         payment_method=data.payment_method,
         transaction_reference=data.transaction_reference or "",
         remarks=data.remarks or "",
